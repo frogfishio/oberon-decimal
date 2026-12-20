@@ -1,0 +1,130 @@
+MODULE Decimal;
+IMPORT Bytes, Math;
+CONST Ok* = 0; InvalidRange* = 1; Syntax* = 2; ScaleLimit* = 3; TooLong* = 4; Overflow* = 5; Inexact* = 6; InvalidRule* = 7;
+  Exact* = 0; HalfEven* = 1; TowardZero* = 2;
+TYPE Value* = RECORD coefficient, scale: INTEGER END;
+  Digits = ARRAY 38 OF INTEGER;
+PROCEDURE Coefficient*(x: Value): INTEGER; RETURN x.coefficient END Coefficient;
+PROCEDURE Scale*(x: Value): INTEGER; RETURN x.scale END Scale;
+PROCEDURE Parse*(src: ARRAY OF BYTE; part: Bytes.Range; VAR value: Value; VAR errorAt: INTEGER): INTEGER;
+VAR i, stop, b, n, scale, status, at, limit: INTEGER; neg, point, whole, frac: BOOLEAN; v: Value;
+BEGIN
+  status := Ok; at := -1; n := 0; scale := 0; neg := FALSE; point := FALSE; whole := FALSE; frac := FALSE;
+  IF ~Bytes.ValidRange(LEN(src), part.start, part.count) THEN status := InvalidRange
+  ELSE
+    i := part.start; stop := i + part.count;
+    IF i < stop THEN IF src[i] = 45 THEN neg := TRUE; INC(i) END END;
+    WHILE (i < stop) & (status = Ok) DO
+      b := src[i];
+      IF (b >= 48) & (b <= 57) THEN
+        IF point THEN frac := TRUE; INC(scale); IF scale > 18 THEN status := ScaleLimit; at := i END
+        ELSE whole := TRUE END;
+        IF status = Ok THEN
+          limit := Math.MinInt; IF ~neg THEN limit := -Math.MaxInt END;
+          IF n < (limit + b - 48 + 9) DIV 10 THEN status := Overflow; at := i
+          ELSE n := n*10 - (b-48) END
+        END
+      ELSIF (b = 46) & ~point & whole THEN point := TRUE
+      ELSE status := Syntax; at := i END;
+      INC(i)
+    END;
+    IF (status = Ok) & (~whole OR (point & ~frac)) THEN status := Syntax; at := stop END;
+    IF status = Ok THEN
+      IF neg THEN v.coefficient := n ELSE v.coefficient := -n END;
+      v.scale := scale; value := v
+    END
+  END;
+  errorAt := at
+RETURN status END Parse;
+PROCEDURE Fill(n, shift: INTEGER; VAR d: Digits);
+VAR i, q: INTEGER;
+BEGIN
+  IF n > 0 THEN n := -n END; i := shift;
+  WHILE n # 0 DO
+    q := n DIV 10; IF (n MOD 10) # 0 THEN INC(q) END;
+    d[i] := q*10-n; n := q; INC(i)
+  END
+END Fill;
+PROCEDURE Convert(VAR d: Digits; negative: BOOLEAN; VAR n: INTEGER): BOOLEAN;
+VAR i, limit: INTEGER; ok: BOOLEAN;
+BEGIN
+  n := 0; ok := TRUE; limit := Math.MinInt; IF ~negative THEN limit := -Math.MaxInt END;
+  FOR i := 37 TO 0 BY -1 DO
+    IF ok THEN
+      IF n < (limit + d[i] + 9) DIV 10 THEN ok := FALSE ELSE n := n*10-d[i] END
+    END
+  END;
+  IF ok & ~negative THEN n := -n END
+RETURN ok END Convert;
+PROCEDURE Add*(a, b: Value; VAR sum: Value): INTEGER;
+VAR da, db, out: Digits; scale, i, carry, cmp, t, n, status: INTEGER; na, nb, neg: BOOLEAN; v: Value;
+BEGIN
+  scale := a.scale; IF b.scale > scale THEN scale := b.scale END;
+  Fill(a.coefficient, scale-a.scale, da); Fill(b.coefficient, scale-b.scale, db);
+  na := a.coefficient < 0; nb := b.coefficient < 0; neg := na; carry := 0;
+  IF na = nb THEN
+    FOR i := 0 TO 37 DO t := da[i]+db[i]+carry; out[i] := t MOD 10; carry := t DIV 10 END
+  ELSE
+    cmp := 0; i := 37;
+    WHILE (i >= 0) & (cmp = 0) DO
+      IF da[i] > db[i] THEN cmp := 1 ELSIF da[i] < db[i] THEN cmp := -1 END; DEC(i)
+    END;
+    IF cmp < 0 THEN neg := nb END;
+    FOR i := 0 TO 37 DO
+      IF cmp >= 0 THEN t := da[i]-db[i]-carry ELSE t := db[i]-da[i]-carry END;
+      IF t < 0 THEN t := t+10; carry := 1 ELSE carry := 0 END; out[i] := t
+    END
+  END;
+  IF (carry # 0) OR ~Convert(out, neg, n) THEN status := Overflow
+  ELSE v.coefficient := n; v.scale := scale; sum := v; status := Ok END
+RETURN status END Add;
+PROCEDURE Quantize*(x: Value; scale, rule: INTEGER; VAR result: Value): INTEGER;
+VAR d, out: Digits; i, shift, n, status, carry, t: INTEGER; discarded, up, neg: BOOLEAN; v: Value;
+BEGIN
+  status := Ok;
+  IF (scale < 0) OR (scale > 18) THEN status := ScaleLimit
+  ELSIF (rule < Exact) OR (rule > TowardZero) THEN status := InvalidRule
+  ELSE
+    neg := x.coefficient < 0; Fill(x.coefficient, 0, d);
+    IF scale >= x.scale THEN
+      shift := scale-x.scale; FOR i := 0 TO 37-shift DO out[i+shift] := d[i] END
+    ELSE
+      shift := x.scale-scale; discarded := FALSE;
+      FOR i := 0 TO shift-1 DO IF d[i] # 0 THEN discarded := TRUE END END;
+      FOR i := shift TO 37 DO out[i-shift] := d[i] END;
+      IF discarded & (rule = Exact) THEN status := Inexact
+      ELSIF rule = HalfEven THEN
+        up := d[shift-1] > 5;
+        IF d[shift-1] = 5 THEN
+          up := (out[0] MOD 2) = 1;
+          FOR i := 0 TO shift-2 DO IF d[i] # 0 THEN up := TRUE END END
+        END;
+        IF up THEN
+          carry := 1; FOR i := 0 TO 37 DO t := out[i]+carry; out[i] := t MOD 10; carry := t DIV 10 END
+        END
+      END
+    END;
+    IF status = Ok THEN
+      IF ~Convert(out, neg, n) THEN status := Overflow
+      ELSE v.coefficient := n; v.scale := scale; result := v END
+    END
+  END
+RETURN status END Quantize;
+PROCEDURE Format*(x: Value; VAR dst: ARRAY OF BYTE): INTEGER;
+VAR d: Digits; i, top, count, p: INTEGER; neg: BOOLEAN;
+BEGIN
+  Fill(x.coefficient, 0, d); top := 37;
+  WHILE (top > 0) & (d[top] = 0) DO DEC(top) END;
+  IF top < x.scale THEN top := x.scale END;
+  neg := x.coefficient < 0; count := top+1;
+  IF neg THEN INC(count) END; IF x.scale > 0 THEN INC(count) END;
+  IF LEN(dst) < count THEN count := -1
+  ELSE
+    p := 0; IF neg THEN dst[p] := 45; INC(p) END;
+    FOR i := top TO 0 BY -1 DO
+      dst[p] := 48+d[i]; INC(p);
+      IF (x.scale > 0) & (i = x.scale) THEN dst[p] := 46; INC(p) END
+    END
+  END
+RETURN count END Format;
+END Decimal.

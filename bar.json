@@ -1,0 +1,115 @@
+{
+  "format": "oberon.bar/1",
+  "promises": [
+    {
+      "id": "PARSE",
+      "statement": "Parses exact signed coefficients and scale with atomic errors.",
+      "clients": [
+        "self",
+        "demo"
+      ],
+      "faults": [
+        "parse"
+      ]
+    },
+    {
+      "id": "ROUND",
+      "statement": "Quantizes with exact and half-even semantics.",
+      "clients": [
+        "self"
+      ],
+      "faults": [
+        "round"
+      ]
+    },
+    {
+      "id": "FORMAT",
+      "statement": "Preserves scale and refuses short buffers atomically.",
+      "clients": [
+        "self",
+        "demo"
+      ],
+      "faults": [
+        "format"
+      ]
+    },
+    {
+      "id": "ADD",
+      "statement": "Aligns scales and permits cancellation before overflow.",
+      "clients": [
+        "self"
+      ],
+      "faults": [
+        "scale"
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "id": "self",
+      "package": "tests",
+      "profiles": [
+        "debug",
+        "optimized",
+        "heap-free"
+      ]
+    },
+    {
+      "id": "demo",
+      "package": "tests",
+      "main": "examples/Main.ob",
+      "profiles": [
+        "debug",
+        "optimized",
+        "heap-free"
+      ]
+    }
+  ],
+  "faults": [
+    {
+      "id": "round",
+      "file": "src/Decimal.ob",
+      "client": "self",
+      "old": "up := (out[0] MOD 2) = 1",
+      "new": "up := (out[0] MOD 2) = 0",
+      "caught": {
+        "at": "D.Coefficient(a) = 234"
+      }
+    },
+    {
+      "id": "scale",
+      "file": "src/Decimal.ob",
+      "client": "self",
+      "old": "v.scale := scale; sum := v",
+      "new": "v.scale := 0; sum := v",
+      "caught": {
+        "at": "ASSERT((D.Coefficient(v) = expected) & (D.Scale(v) = 1));"
+      }
+    },
+    {
+      "id": "format",
+      "file": "src/Decimal.ob",
+      "client": "self",
+      "old": "IF x.scale > 0 THEN INC(count) END",
+      "new": "IF x.scale > 0 THEN INC(count, 2) END",
+      "caught": {
+        "at": "n = 4"
+      }
+    },
+    {
+      "id": "parse",
+      "file": "src/Decimal.ob",
+      "client": "self",
+      "old": "ELSE whole := TRUE END",
+      "new": "ELSE whole := FALSE END",
+      "caught": {
+        "at": "part.count := 3; ASSERT(D.Parse(b, part, a, at) = D.Ok);"
+      }
+    }
+  ],
+  "example": {
+    "package": "examples",
+    "main": "examples/Main.ob",
+    "profile": "heap-free"
+  }
+}

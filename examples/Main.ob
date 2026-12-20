@@ -1,0 +1,13 @@
+MODULE Main;
+IMPORT D := Decimal, Bytes;
+PROCEDURE main(): INTEGER;
+VAR data, out: ARRAY 8 OF BYTE; part: Bytes.Range; a, b, sum: D.Value; at, n: INTEGER;
+BEGIN
+  data[0] := 48; data[1] := 46; data[2] := 49;
+  part.start := 0; part.count := 3;
+  ASSERT(D.Parse(data, part, a, at) = D.Ok);
+  data[2] := 50; ASSERT(D.Parse(data, part, b, at) = D.Ok);
+  ASSERT(D.Add(a, b, sum) = D.Ok); n := D.Format(sum, out);
+  ASSERT((n = 3) & (out[0] = 48) & (out[1] = 46) & (out[2] = 51));
+RETURN 0 END main;
+END Main.
