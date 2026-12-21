@@ -1,6 +1,6 @@
 # Decimal · historical phase 7 plan
 
-The checklist below records the original scope and is historical; current evidence and pending release work are in [QUALIFICATION.md](QUALIFICATION.md).
+The checklist below records the original scope and is historical.
 
 Reserved package for exact decimal values. Begin with a bounded coefficient and explicit scale. Keep the package independent of bignum and locale. Do not route input through REAL. A larger coefficient implementation would need a separate compatibility and dependency decision.
 
