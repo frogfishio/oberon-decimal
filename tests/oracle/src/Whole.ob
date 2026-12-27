@@ -1,0 +1,60 @@
+MODULE Whole;
+(* Whole numbers from 0 to 10^102, in groups of six digits. Short and slow. *)
+CONST Base = 1000000; Size = 17;
+TYPE Number* = RECORD group: ARRAY Size OF INTEGER END;
+
+(* n without its sign. *)
+PROCEDURE From*(n: INTEGER; VAR a: Number);
+VAR i, low: INTEGER;
+BEGIN
+  FOR i := 0 TO Size - 1 DO
+    IF n < 0 THEN low := (Base - n MOD Base) MOD Base; n := (n + low) DIV Base ELSE low := n MOD Base; n := n DIV Base END;
+    a.group[i] := low
+  END
+END From;
+
+PROCEDURE Times*(a, b: Number; VAR product: Number);
+VAR i, k, t: INTEGER; p: Number;
+BEGIN
+  FOR i := 0 TO Size - 1 DO
+    IF a.group[i] # 0 THEN   (* most groups are empty *)
+      t := 0;
+      FOR k := 0 TO Size - 1 - i DO INC(t, p.group[i + k] + a.group[i] * b.group[k]); p.group[i + k] := t MOD Base; t := t DIV Base END;
+      ASSERT(t = 0)
+    END
+  END;
+  product := p
+END Times;
+
+PROCEDURE Plus*(a, b: Number; VAR sum: Number);
+VAR i, t: INTEGER;
+BEGIN
+  t := 0; FOR i := 0 TO Size - 1 DO INC(t, a.group[i] + b.group[i]); sum.group[i] := t MOD Base; t := t DIV Base END;
+  ASSERT(t = 0)
+END Plus;
+
+PROCEDURE Compare*(a, b: Number): INTEGER;
+VAR i, order: INTEGER;
+BEGIN
+  order := 0;
+  FOR i := 0 TO Size - 1 DO IF a.group[i] > b.group[i] THEN order := 1 ELSIF a.group[i] < b.group[i] THEN order := -1 END END
+RETURN order
+END Compare;
+
+(* The larger minus the smaller. *)
+PROCEDURE Apart*(a, b: Number; VAR difference: Number);
+VAR i, t, sign: INTEGER;
+BEGIN
+  sign := 1; IF Compare(a, b) < 0 THEN sign := -1 END;
+  t := 0; FOR i := 0 TO Size - 1 DO INC(t, sign * (a.group[i] - b.group[i])); difference.group[i] := t MOD Base; t := t DIV Base END
+END Apart;
+
+PROCEDURE IsOdd*(a: Number): BOOLEAN;
+RETURN ODD(a.group[0])
+END IsOdd;
+
+PROCEDURE Power*(ten: INTEGER; VAR a: Number);
+VAR base: Number;
+BEGIN From(1, a); From(10, base); WHILE ten > 0 DO Times(a, base, a); DEC(ten) END
+END Power;
+END Whole.

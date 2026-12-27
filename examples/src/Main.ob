@@ -1,0 +1,30 @@
+MODULE Main;
+(* A bill: 3 pieces at 19.99, tax of 8.1 percent, shared by 7 people. *)
+IMPORT Decimal, Decimal.Strings, IO, IO.Console, Text;
+
+PROCEDURE Print(line: STRING);
+BEGIN ASSERT(Console.PrintLine(line) = IO.Ok)
+END Print;
+
+PROCEDURE Number(text: STRING; VAR n: Decimal.Value);
+VAR status, at: INTEGER;
+BEGIN
+  status := Strings.Parse(text, n, at);
+  IF status # Decimal.Ok THEN Print(text + ", character " + Text.FromInt(at) + ": " + Strings.Describe(status)) END
+END Number;
+
+PROCEDURE main(): INTEGER;
+VAR price, pieces, rate, tax, people, total, share: Decimal.Value;
+BEGIN
+  Number("19.99", price); Number("0.081", rate);
+  ASSERT((Decimal.Make(3, 0, pieces) = Decimal.Ok) & (Decimal.Make(7, 0, people) = Decimal.Ok));
+  ASSERT(Decimal.Multiply(price, pieces, 2, Decimal.Exact, total) = Decimal.Ok);
+  ASSERT(Decimal.Multiply(total, rate, 2, Decimal.HalfUp, tax) = Decimal.Ok);
+  ASSERT(Decimal.Add(total, tax, total) = Decimal.Ok);
+  Print("Tax " + Strings.Format(tax) + ", together " + Strings.Format(total));
+  ASSERT(Decimal.Divide(total, people, 2, Decimal.HalfUp, share) = Decimal.Ok);
+  Print("Each pays " + Strings.Format(share));
+  Number("19,99", price)
+RETURN 0
+END main;
+END Main.

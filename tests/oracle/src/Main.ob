@@ -1,0 +1,177 @@
+MODULE Main;
+(* Compares the library with whole numbers of any size, on the limits and on seeded values, and its texts with their rules.
+   Without arguments it checks all. With SEED COUNT it makes that many values of its own. *)
+IMPORT D := Decimal, S := Decimal.Strings, R := Reference, W := Whole, Bytes, IO, Console := IO.Console, Math, Text, Process, Random;
+
+VAR seen: ARRAY 8 OF INTEGER;
+
+PROCEDURE Is(x: D.Value; coefficient, scale: INTEGER): BOOLEAN;
+RETURN (D.Coefficient(x) = coefficient) & (D.Scale(x) = scale)
+END Is;
+
+PROCEDURE Same(status: INTEGER; x: D.Value; scale: INTEGER; r: R.Result): BOOLEAN;
+VAR size: W.Number; same: BOOLEAN;
+BEGIN
+  INC(seen[r.status]); same := status = r.status;
+  IF r.status = R.Ok THEN
+    W.From(D.Coefficient(x), size);
+    same := same & (D.Scale(x) = scale) & (W.Compare(size, r.size) = 0) & ((D.Coefficient(x) < 0) = r.negative)
+  ELSE same := same & Is(x, 77, 7) END                  (* what it was before *)
+RETURN same
+END Same;
+
+(* All calls on two values, with every rule. *)
+PROCEDURE Pair(a, sa, b, sb, scale: INTEGER);
+VAR x, y, z, old: D.Value; r: R.Result; rule, larger, status: INTEGER;
+BEGIN
+  ASSERT((D.Make(a, sa, x) = D.Ok) & (D.Make(b, sb, y) = D.Ok) & (D.Make(77, 7, old) = D.Ok)); ASSERT(Is(x, a, sa) & Is(y, b, sb));
+  larger := sa; IF sb > sa THEN larger := sb END;
+  z := old; status := D.Add(x, y, z); R.Sum(a, sa, b, sb, larger, FALSE, r); ASSERT(Same(status, z, larger, r));
+  z := old; status := D.Subtract(x, y, z); R.Sum(a, sa, b, sb, larger, TRUE, r); ASSERT(Same(status, z, larger, r));
+  ASSERT(D.Compare(x, y) = R.Order(a, sa, b, sb));
+  FOR rule := D.Exact TO D.HalfUp DO
+    z := old; status := D.Multiply(x, y, scale, rule, z); R.Product(a, sa, b, sb, scale, rule, r); ASSERT(Same(status, z, scale, r));
+    z := old; status := D.Divide(x, y, scale, rule, z); R.Quotient(a, sa, b, sb, scale, rule, r); ASSERT(Same(status, z, scale, r));
+    z := old; status := D.Quantize(x, scale, rule, z); R.Product(a, sa, 1, 0, scale, rule, r); ASSERT(Same(status, z, scale, r))
+  END
+END Pair;
+
+(* The largest, the smallest and small numbers, with the ends and the middle of the scales. *)
+PROCEDURE Limits;
+VAR n: ARRAY 9 OF INTEGER; s: ARRAY 3 OF INTEGER; i, k, p, q, t: INTEGER;
+BEGIN
+  n[0] := Math.MinInt; n[1] := Math.MinInt + 1; n[2] := Math.MaxInt; n[3] := 0; n[4] := 1; n[5] := -1; n[6] := 5; n[7] := -25; n[8] := 1000000000000000000;
+  s[0] := 0; s[1] := 1; s[2] := 18;
+  FOR i := 0 TO 8 DO FOR k := 0 TO 8 DO FOR p := 0 TO 2 DO FOR q := 0 TO 2 DO
+    t := s[(i + k + p + 2 * q) MOD 3]; Pair(n[i], s[p], n[k], s[q], t)
+  END END END END
+END Limits;
+
+(* The library works with plain integers as long as nothing can leave 64 bits, and with rows of digits beyond that.
+   Pairs on both sides of every such border: a zero more, a sum, and a product. *)
+PROCEDURE Borders;
+VAR power, i, k, n, sign, status: INTEGER; factor: ARRAY 7 OF INTEGER; x: D.Value;
+BEGIN
+  power := 1; sign := 1;
+  FOR i := 0 TO 18 DO
+    FOR k := 0 TO 1 DO
+      n := (Math.MaxInt DIV power - 1 + k) * sign; Pair(n, 18 - i, 7, 18, 18 - i); Pair(3 * sign, 18, n, 18 - i, 0);
+      IF n < 0 THEN DEC(n) ELSIF n < Math.MaxInt THEN INC(n) END;
+      Pair(n, 18 - i, 7, 18, 18 - i); Pair(-n, 0, 2, 0, i); Pair(-3, 18, n, 18 - i, 18)
+    END;
+    IF i < 18 THEN power := power * 10 END; sign := -sign
+  END;
+  FOR i := -1 TO 2 DO
+    n := Math.MaxInt DIV 2 + i; Pair(n, 2, n, 2, 2); Pair(n, 0, -n, 0, 0); Pair(-n, 2, -n, 2, 0); Pair(-n, 1, Math.MaxInt - n, 1, 0)
+  END;
+  factor[0] := 2; factor[1] := 3; factor[2] := -7; factor[3] := 3037000499; factor[4] := 3037000500; factor[5] := -1000000000; factor[6] := Math.MaxInt - 1;
+  FOR i := 0 TO 6 DO
+    FOR k := 0 TO 1 DO
+      n := Math.MaxInt DIV ABS(factor[i]) + k; Pair(n, 0, factor[i], 0, 0); Pair(-n, 3, factor[i], 2, 4); Pair(factor[i], 18, n, 18, 18);
+      Pair(factor[i], 0, factor[i], 1, k)
+    END
+  END;
+  ASSERT(D.Make(5, 1, x) = D.Ok); status := D.Multiply(x, x, 1, D.HalfUp, x); ASSERT((status = D.Ok) & Is(x, 3, 1));       (* the result in an operand *)
+  status := D.Divide(x, x, 0, D.Exact, x); ASSERT((status = D.Ok) & Is(x, 1, 0)); status := D.Add(x, x, x); ASSERT((status = D.Ok) & Is(x, 2, 0))
+END Borders;
+
+(* The coefficient and the scale of a text, straight from its characters. *)
+PROCEDURE Written(coefficient, scale: INTEGER): STRING;
+VAR s, sign, left, right: STRING;
+BEGIN
+  s := Text.FromInt(coefficient); IF coefficient < 0 THEN sign := "-"; ASSERT(Text.Substr(s, 1, LEN(s) - 1, s)) END;
+  WHILE LEN(s) <= scale DO s := "0" + s END;
+  ASSERT(Text.Substr(s, 0, LEN(s) - scale, left) & Text.Substr(s, LEN(s) - scale, scale, right)); IF scale > 0 THEN right := "." + right END
+RETURN sign + left + right
+END Written;
+
+PROCEDURE Good(text: STRING; coefficient, scale: INTEGER);
+VAR x: D.Value; at: INTEGER;
+BEGIN ASSERT(S.Parse(text, x, at) = D.Ok); ASSERT(Is(x, coefficient, scale) & (at = -1))
+END Good;
+
+(* From a STRING, and from the middle of an array. *)
+PROCEDURE Bad(text: STRING; status, place: INTEGER);
+VAR x: D.Value; src: ARRAY 200 OF BYTE; data: BYTES; part: Bytes.Range; at, i: INTEGER;
+BEGIN
+  ASSERT(D.Make(77, 7, x) = D.Ok); ASSERT(S.Parse(text, x, at) = status); ASSERT((at = place) & Is(x, 77, 7));
+  data := Text.Encode(text); part.start := 3; part.count := LEN(data); FOR i := 0 TO 199 DO src[i] := 49 END;
+  FOR i := 0 TO LEN(data) - 1 DO src[3 + i] := data[i] END;
+  ASSERT(D.Parse(src, part, x, at) = status); ASSERT((at = place + 3) & Is(x, 77, 7))
+END Bad;
+
+PROCEDURE Texts;
+CONST Zeros = "00000000000000000000000000000000000000000000000000000000000000000000000000000000";
+VAR x: D.Value; out: ARRAY D.MaxText OF BYTE; short: ARRAY 20 OF BYTE; rule: INTEGER;
+BEGIN
+  Good("0", 0, 0); Good("-0", 0, 0); Good("-0.00", 0, 2); Good("007", 7, 0); Good("12.50", 1250, 2); Good("-0.5", -5, 1);
+  Good("9223372036854775807", Math.MaxInt, 0); Good("-9223372036854775808", Math.MinInt, 0);
+  Good("-9.223372036854775808", Math.MinInt, 18); Good("0.000000000000000001", 1, 18);
+  Good(Zeros + "1.5", 15, 1); Good("-" + Zeros, 0, 0); Good("-" + Zeros + "922337203685477580.8", Math.MinInt, 1);
+  Bad("", D.Syntax, 0); Bad("-", D.Syntax, 1); Bad(".5", D.Syntax, 0); Bad("5.", D.Syntax, 2); Bad("+5", D.Syntax, 0); Bad("--5", D.Syntax, 1);
+  Bad("1.2.3", D.Syntax, 3); Bad("1e5", D.Syntax, 1); Bad(" 1", D.Syntax, 0); Bad("1 ", D.Syntax, 1); Bad("1,5", D.Syntax, 1); Bad("0x1", D.Syntax, 1);
+  Bad("12°", D.Syntax, 2); Bad("12İ", D.Syntax, 2);   (* "0" + 128 and "0" + 256 *)
+  Bad("-0.000000000000000001x", D.Syntax, 21); Bad("-9.223372036854775808x", D.Syntax, 21); Bad("-0.0000000000000000001", D.ScaleLimit, 21);   (* as long as it gets *)
+  Bad("-92.233720368547758081", D.Overflow, 21); Bad("-1.0000000000000000000", D.ScaleLimit, 21);
+  Bad(Zeros + "x", D.Syntax, 80); Bad("-" + Zeros + "1.", D.Syntax, 83);
+  Bad("9223372036854775808", D.Overflow, 18); Bad("-9223372036854775809", D.Overflow, 19); Bad("92233720368547758070", D.Overflow, 19);
+  Bad("0.0000000000000000001", D.ScaleLimit, 20); Bad(Zeros + "9223372036854775807123456789012345678901234567890", D.Overflow, 99);
+  ASSERT(D.Make(Math.MinInt, 18, x) = D.Ok); ASSERT(D.Format(x, out) = 21); short[0] := 99; ASSERT(D.Format(x, short) = -1); ASSERT(short[0] = 99);
+  ASSERT(D.Make(1, 19, x) = D.ScaleLimit); ASSERT(D.Make(1, -1, x) = D.ScaleLimit); ASSERT(Is(x, Math.MinInt, 18));
+  ASSERT(D.Quantize(x, 19, D.Exact, x) = D.ScaleLimit); ASSERT(D.Multiply(x, x, 0, D.HalfUp + 1, x) = D.InvalidRule); ASSERT(D.Divide(x, x, 0, D.Exact - 1, x) = D.InvalidRule);
+  ASSERT(D.Divide(x, x, -1, D.Exact, x) = D.ScaleLimit); ASSERT(Is(x, Math.MinInt, 18));
+  (* A rule and a scale in the wrong order, and a rule that was forgotten. *)
+  ASSERT(D.Make(125, 3, x) = D.Ok);
+  FOR rule := D.Exact TO D.HalfUp DO
+    ASSERT(D.Quantize(x, rule, 2, x) = D.ScaleLimit); ASSERT(D.Multiply(x, x, rule, 2, x) = D.ScaleLimit); ASSERT(D.Divide(x, x, rule, 2, x) = D.ScaleLimit)
+  END;
+  FOR rule := 0 TO D.MaxScale DO
+    ASSERT(D.Quantize(x, 2, rule, x) = D.InvalidRule); ASSERT(D.Multiply(x, x, 2, rule, x) = D.InvalidRule); ASSERT(D.Divide(x, x, 2, rule, x) = D.InvalidRule)
+  END;
+  ASSERT(Is(x, 125, 3) & (LEN(out) = D.MaxText))
+END Texts;
+
+PROCEDURE Pick(VAR r: Random.State; bound: INTEGER): INTEGER;
+VAR n: INTEGER;
+BEGIN ASSERT(Random.Below(r, bound, n))
+RETURN n
+END Pick;
+
+(* Numbers of every length, often with zeros or a five at the end. *)
+PROCEDURE Number(VAR r: Random.State): INTEGER;
+VAR n, i, length: INTEGER;
+BEGIN
+  n := 0; length := Pick(r, 19); FOR i := 1 TO length DO n := n * 10 + Pick(r, 10) END;
+  length := Pick(r, 4);
+  IF length = 0 THEN n := n DIV 1000 * 1000 ELSIF length = 1 THEN n := n DIV 1000 * 1000 + 500 ELSIF length = 2 THEN n := n DIV 100 * 100 + 50 END;
+  IF Pick(r, 2) = 0 THEN n := -n END
+RETURN n
+END Number;
+
+PROCEDURE Compare(seed, count: INTEGER);
+VAR r: Random.State; x: D.Value; text: STRING; i, a, b, sa, sb: INTEGER;
+BEGIN
+  Random.Seed(r, seed); FOR i := 0 TO 7 DO seen[i] := 0 END;
+  FOR i := 1 TO count DO
+    a := Number(r); b := Number(r); sa := Pick(r, 19); sb := Pick(r, 19); Pair(a, sa, b, sb, Pick(r, 19));
+    text := Written(a, sa); ASSERT(D.Make(a, sa, x) = D.Ok); ASSERT(S.Format(x) = text); Good(text, a, sa)
+  END;
+  text := Text.FromInt(count) + " pairs give the same. Results by status:";
+  FOR i := 0 TO 7 DO text := text + " " + Text.FromInt(seen[i]) END;
+  ASSERT(Console.PrintLine(text) = IO.Ok);
+  ASSERT((count < 100) OR (seen[R.Ok] > count) & (seen[R.Overflow] > count) & (seen[R.Inexact] > count) & (seen[R.DivideByZero] > 0))
+END Compare;
+
+PROCEDURE Argument(i, default: INTEGER): INTEGER;
+VAR s: STRING; bad: INTEGER;
+BEGIN IF Process.Argument(i, s) = Process.Ok THEN ASSERT(Text.ParseInt(s, default, bad) = 0) END
+RETURN default
+END Argument;
+
+PROCEDURE main(): INTEGER;
+BEGIN
+  IF Argument(1, 0) = 0 THEN Texts; Limits; Borders END;
+  Compare(Argument(0, 20261227), Argument(1, 200))
+RETURN 0
+END main;
+END Main.

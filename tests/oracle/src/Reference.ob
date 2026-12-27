@@ -1,0 +1,77 @@
+MODULE Reference;
+(* The arithmetic of Decimal once more, on whole numbers and sharing nothing with the library. Every result is a fraction
+   of two whole numbers, and its digits come from trying powers of two, not from a division. *)
+IMPORT W := Whole;
+
+CONST
+  Ok* = 0; Overflow* = 4; Inexact* = 5; DivideByZero* = 7;
+  Exact = 101; HalfEven = 102; HalfUp = 104;
+  Top = 190;   (* 2^191 is more than 10^57, the largest numerator *)
+TYPE
+  Result* = RECORD size*: W.Number; negative*: BOOLEAN; status*: INTEGER END;
+VAR two: ARRAY Top + 1 OF W.Number; one, zero: W.Number; ready: BOOLEAN;
+
+PROCEDURE Prepare;
+VAR i: INTEGER;
+BEGIN
+  IF ~ready THEN
+    W.From(1, one); two[0] := one; FOR i := 1 TO Top DO W.Plus(two[i - 1], two[i - 1], two[i]) END; ready := TRUE
+  END
+END Prepare;
+
+(* over / under by the rule. *)
+PROCEDURE Round(over, under: W.Number; negative: BOOLEAN; rule: INTEGER; VAR r: Result);
+VAR try, q, product, rest, limit: W.Number; i, order: INTEGER; up: BOOLEAN;
+BEGIN
+  Prepare; q := zero;
+  FOR i := Top TO 0 BY -1 DO
+    W.Plus(q, two[i], try);
+    IF W.Compare(try, over) <= 0 THEN   (* under is 1 or more, so nothing larger can fit *)
+      W.Times(try, under, product); IF W.Compare(product, over) <= 0 THEN q := try END
+    END
+  END;
+  W.Times(q, under, product); W.Apart(over, product, rest); r.status := Ok;
+  IF (rule = Exact) & (W.Compare(rest, zero) # 0) THEN r.status := Inexact END;
+  W.Plus(rest, rest, rest); order := W.Compare(rest, under);             (* the rest against one half *)
+  up := (rule = HalfUp) & (order >= 0) OR (rule = HalfEven) & ((order > 0) OR (order = 0) & W.IsOdd(q));
+  IF up THEN W.Plus(q, one, q) END;
+  limit := two[63]; IF ~negative THEN W.Apart(limit, one, limit) END;
+  IF (r.status = Ok) & (W.Compare(q, limit) > 0) THEN r.status := Overflow END;
+  r.size := q; r.negative := negative & (W.Compare(q, zero) # 0)
+END Round;
+
+PROCEDURE Shifted(n, places: INTEGER; VAR a: W.Number);
+VAR power: W.Number;
+BEGIN W.From(n, a); W.Power(places, power); W.Times(a, power, a)
+END Shifted;
+
+(* A value is its coefficient and its scale. The scale of the sum is s, not smaller than sa and sb. *)
+PROCEDURE Sum*(a, sa, b, sb, s: INTEGER; minus: BOOLEAN; VAR r: Result);
+VAR x, y: W.Number; nx, ny: BOOLEAN;
+BEGIN
+  Prepare; Shifted(a, s - sa, x); Shifted(b, s - sb, y); nx := a < 0; ny := (b < 0) # minus;
+  IF nx = ny THEN W.Plus(x, y, x) ELSE IF W.Compare(x, y) < 0 THEN nx := ny END; W.Apart(x, y, x) END;
+  Round(x, one, nx, Exact, r)
+END Sum;
+
+PROCEDURE Product*(a, sa, b, sb, s, rule: INTEGER; VAR r: Result);
+VAR x, y, under: W.Number;
+BEGIN
+  Shifted(a, s, x); W.From(b, y); W.Times(x, y, x); W.Power(sa + sb, under); Round(x, under, (a < 0) # (b < 0), rule, r)
+END Product;
+
+PROCEDURE Quotient*(a, sa, b, sb, s, rule: INTEGER; VAR r: Result);
+VAR x, y: W.Number;
+BEGIN
+  IF b = 0 THEN r.status := DivideByZero
+  ELSE Shifted(a, sb + s, x); Shifted(b, sa, y); Round(x, y, (a < 0) # (b < 0), rule, r) END
+END Quotient;
+
+PROCEDURE Order*(a, sa, b, sb: INTEGER): INTEGER;
+VAR r: Result; order: INTEGER;
+BEGIN
+  Sum(a, sa, b, sb, 18, TRUE, r); order := 1;
+  IF r.negative THEN order := -1 ELSIF W.Compare(r.size, zero) = 0 THEN order := 0 END
+RETURN order
+END Order;
+END Reference.

@@ -1,0 +1,54 @@
+(** Decimal numbers from texts and back, for values of type STRING. They need a heap; a program with `--heap none` can use the calls
+    of Decimal for arrays. *)
+MODULE Decimal.Strings;
+
+IMPORT Decimal, Bytes;
+(* A sign, a point and 20 digits: with no zeros in front, the 20th digit is always one too many. LIMITS.md#fixed-by-the-standard *)
+CONST Room = Decimal.MaxText + 1;
+
+(** Read a number: an optional minus, digits, and if there is a point, digits behind it too, like 7, -0.50 or 007. The whole text has
+    to be the number, without blanks.
+
+    The result is a status of Decimal: Syntax, ScaleLimit or Overflow, or Ok. If it is not Ok, `value` is unchanged and `errorAt` is the
+    place in the text of the first thing that is wrong, counted from 0. After Ok it is -1. *)
+PROCEDURE Parse*(text: STRING; VAR value: Decimal.Value; VAR errorAt: INTEGER): INTEGER;
+VAR data: ARRAY Room OF BYTE; part: Bytes.Range; i, ch, skipped, status: INTEGER; front: BOOLEAN;
+BEGIN
+  part.start := 0; part.count := 0; skipped := 0; front := TRUE; i := 0;
+  WHILE (i < LEN(text)) & (part.count < Room) DO
+    ch := ORD(text[i]); IF ch > 127 THEN ch := 0 END;
+    IF front & (ch = 48) & (i + 1 < LEN(text)) THEN front := (text[i + 1] >= "0") & (text[i + 1] <= "9")
+    ELSE front := front & (i = 0) & (ch = 45) END;
+    IF front & (ch = 48) THEN INC(skipped) ELSE data[part.count] := ch; INC(part.count) END;
+    INC(i)
+  END;
+  status := Decimal.Parse(data, part, value, errorAt);
+  IF errorAt >= 0 THEN INC(errorAt, skipped) END
+RETURN status
+END Parse;
+
+(** The text of a number, with all digits of its scale: 12.50 stays 12.50. For fewer digits use Decimal.Quantize before. *)
+PROCEDURE Format*(x: Decimal.Value): STRING;
+VAR data: ARRAY Room OF BYTE; chars: ARRAY Room + 1 OF CHAR; i, n: INTEGER;
+BEGIN
+  n := Decimal.Format(x, data);
+  FOR i := 0 TO n - 1 DO chars[i] := CHR(data[i]) END; chars[n] := 0X
+RETURN STR(chars)
+END Format;
+
+(** A status of Decimal in words, such as "digits would be lost". *)
+PROCEDURE Describe*(status: INTEGER): STRING;
+VAR s: STRING;
+BEGIN
+  IF status = Decimal.Ok THEN s := "no error"
+  ELSIF status = Decimal.InvalidRange THEN s := "the part is not inside the array"
+  ELSIF status = Decimal.Syntax THEN s := "it is not a number like -12.50"
+  ELSIF status = Decimal.ScaleLimit THEN s := "the digits behind the point must be from 0 to 18"
+  ELSIF status = Decimal.Overflow THEN s := "the number has too many digits"
+  ELSIF status = Decimal.Inexact THEN s := "digits would be lost"
+  ELSIF status = Decimal.InvalidRule THEN s := "there is no such rule for rounding"
+  ELSIF status = Decimal.DivideByZero THEN s := "a division by zero"
+  ELSE s := "an unknown status" END
+RETURN s
+END Describe;
+END Decimal.Strings.

@@ -1,0 +1,408 @@
+(*! Money, prices, tax, or any number that people write with a decimal point? Use this and not REAL, where 0.1 + 0.2 is not 0.3. *)
+(** Exact decimal numbers, for money and everything else that is counted in decimals.
+
+    A Value is a whole number of 64 bits, the coefficient, and the number of its digits behind the point, the scale. 12.50 is 1250 with
+    scale 2, and it stays 12.50. Add, Subtract and Compare never round. Multiply, Divide and Quantize round once, by the rule that you
+    name. Only the result has to fit in 64 bits, not the steps on the way.
+
+    A call that can fail returns a status. Only after Ok has the result changed. The result may be one of the operands:
+    `Add(total, price, total)`. Nothing here needs a heap. For STRING there is Decimal.Strings. *)
+MODULE Decimal;
+
+IMPORT Bytes, Math;
+
+CONST
+  (** Done. All other statuses are errors, and nothing has changed. *)
+  Ok* = 0;
+  (** Parse: the part is not inside the array. *)
+  InvalidRange* = 1;
+  (** Parse: not a number like 12, -0.50 or 007. A plus, blanks, commas and exponents are not allowed. *)
+  Syntax* = 2;
+  (** More than MaxScale digits behind the point, or a negative scale. *)
+  ScaleLimit* = 3;
+  (** The coefficient of the result does not fit in 64 bits. *)
+  Overflow* = 4;
+  (** With the rule Exact: digits other than zeros would be lost. *)
+  Inexact* = 5;
+  (** The rule is not one of Exact, HalfEven, TowardZero and HalfUp. *)
+  InvalidRule* = 6;
+  DivideByZero* = 7;
+
+  (* What becomes of digits that the new scale has no room for. No rule is 0 or a scale, so a forgotten rule, or a rule and a scale in
+     the wrong order, is an error. *)
+  (** Rule: do not round. If a digit other than zero would be lost, the status is Inexact. *)
+  Exact* = 101;
+  (** Rule: to the nearest, and from the middle to the even digit. With scale 2, 0.125 gives 0.12 and 0.375 gives 0.38. *)
+  HalfEven* = 102;
+  (** Rule: cut off. With scale 2, 0.129 gives 0.12 and -0.129 gives -0.12. *)
+  TowardZero* = 103;
+  (** Rule: to the nearest, and from the middle away from zero, as on most bills. With scale 2, 0.125 gives 0.13 and -0.125 gives -0.13. *)
+  HalfUp* = 104;
+
+  (** The most digits behind the point. With all 18, the largest number is a little more than 9. *)
+  MaxScale* = 18;                 (* LIMITS.md#digits-behind-the-point *)
+  (** The most bytes that Format writes: 19 digits, a minus and a point. An array of this size has room for every number. *)
+  MaxText* = 21;                  (* LIMITS.md#fixed-by-the-standard *)
+  Most = MaxScale + 1;            (* the digits of the largest INTEGER. LIMITS.md#fixed-by-the-standard *)
+  (* A product has twice as many digits, and MaxScale zeros can follow. A dividend needs no more. LIMITS.md#fixed-by-the-standard *)
+  Room = 2 * Most + MaxScale;
+  Half = Math.MaxInt DIV 2;       (* two of these can be added *)
+  Root = 3037000499;              (* and two of these multiplied *)
+TYPE
+  (** A decimal number. A new Value is 0. Assign it as you like; Make and Parse fill it. *)
+  Value* = RECORD coefficient, scale: INTEGER END;   (* never set, it is 0 *)
+  Digits = ARRAY Room OF INTEGER;                    (* the lowest first *)
+VAR power, widest: ARRAY MaxScale + 1 OF INTEGER;   (* 10^i, and the largest number that can take i more digits; filled before main *)
+
+(** All digits as a whole number, without the point: 1250 for 12.50. *)
+PROCEDURE Coefficient*(x: Value): INTEGER;
+RETURN x.coefficient
+END Coefficient;
+
+(** The number of digits behind the point: 2 for 12.50. *)
+PROCEDURE Scale*(x: Value): INTEGER;
+RETURN x.scale
+END Scale;
+
+(** The number coefficient / 10^scale: `Make(1250, 2, price)` is 12.50 and `Make(3, 0, n)` is 3.
+    ScaleLimit if `scale` is not from 0 to MaxScale. *)
+PROCEDURE Make*(coefficient, scale: INTEGER; VAR value: Value): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  status := ScaleLimit;
+  IF (scale >= 0) & (scale <= MaxScale) THEN value.coefficient := coefficient; value.scale := scale; status := Ok END
+RETURN status
+END Make;
+
+(* ---- 64 bits all the way ----
+   Most numbers are small. If it is certain that no step leaves 64 bits, the work is done with plain integers, and only
+   otherwise with rows of digits, which are right for every number but slow. *)
+
+PROCEDURE Within(n, limit: INTEGER): BOOLEAN;
+RETURN (n <= limit) & (n >= -limit)
+END Within;
+
+(* n with `shift` zeros behind it. FALSE if that may not fit; then n is unchanged. The smallest INTEGER never fits,
+   so a number that did has an ABS. *)
+PROCEDURE Widen(VAR n: INTEGER; shift: INTEGER): BOOLEAN;
+VAR fits: BOOLEAN;
+BEGIN
+  fits := FALSE;
+  IF shift <= MaxScale THEN fits := Within(n, widest[shift]); IF fits THEN n := n * power[shift] END END
+RETURN fits
+END Widen;
+
+(* n / d, rounded. Neither is the smallest INTEGER, and d is not 0. *)
+PROCEDURE Rounded(n, d, scale, rule: INTEGER; VAR result: Value): INTEGER;
+VAR q, rest, half, status: INTEGER;
+BEGIN
+  status := Ok; q := ABS(n) DIV ABS(d); rest := ABS(n) - q * ABS(d);
+  IF rest # 0 THEN
+    half := rest - (ABS(d) - rest);                  (* below, at or above the middle: less than 0, 0, more than 0 *)
+    IF rule = Exact THEN status := Inexact
+    ELSIF (rule = HalfUp) & (half >= 0) OR (rule = HalfEven) & ((half > 0) OR (half = 0) & ODD(q)) THEN INC(q) END
+  END;
+  IF status = Ok THEN IF (n < 0) # (d < 0) THEN q := -q END; result.coefficient := q; result.scale := scale END
+RETURN status
+END Rounded;
+
+(* TRUE if a * b certainly fits. *)
+PROCEDURE Narrow(a, b: INTEGER): BOOLEAN;
+VAR fits: BOOLEAN;
+BEGIN
+  fits := Within(a, Root) & Within(b, Root);
+  IF ~fits & Within(a, Math.MaxInt) & Within(b, Math.MaxInt) & (b # 0) THEN fits := ABS(a) <= Math.MaxInt DIV ABS(b) END
+RETURN fits
+END Narrow;
+
+(* ---- Rows of digits ---- *)
+
+(* The digits of n without its sign, `shift` places up. d is empty before. *)
+PROCEDURE Fill(n, shift: INTEGER; VAR d: Digits);
+VAR i, q: INTEGER;
+BEGIN
+  IF n > 0 THEN n := -n END; i := shift;          (* the smallest INTEGER has no positive one *)
+  WHILE n # 0 DO
+    q := n DIV 10; IF n MOD 10 # 0 THEN INC(q) END;
+    d[i] := q * 10 - n; n := q; INC(i)
+  END
+END Fill;
+
+(* FALSE if the number does not fit. *)
+PROCEDURE Convert(d: Digits; negative: BOOLEAN; VAR n: INTEGER): BOOLEAN;
+VAR i, limit: INTEGER; ok: BOOLEAN;
+BEGIN
+  n := 0; ok := TRUE; limit := Math.MinInt; IF ~negative THEN limit := -Math.MaxInt END;
+  FOR i := Room - 1 TO 0 BY -1 DO
+    IF ok THEN IF n < (limit + d[i] + 9) DIV 10 THEN ok := FALSE ELSE n := n * 10 - d[i] END END
+  END;
+  IF ok & ~negative THEN n := -n END
+RETURN ok
+END Convert;
+
+PROCEDURE Order(a, b: Digits): INTEGER;
+VAR i, order: INTEGER;
+BEGIN
+  order := 0; i := Room - 1;
+  WHILE (i >= 0) & (order = 0) DO
+    IF a[i] > b[i] THEN order := 1 ELSIF a[i] < b[i] THEN order := -1 END; DEC(i)
+  END
+RETURN order
+END Order;
+
+(* a := a - b, where a is not smaller. *)
+PROCEDURE Reduce(VAR a: Digits; b: Digits);
+VAR i, t, borrow: INTEGER;
+BEGIN
+  borrow := 0;
+  FOR i := 0 TO Room - 1 DO
+    t := a[i] - b[i] - borrow; borrow := 0; IF t < 0 THEN INC(t, 10); borrow := 1 END; a[i] := t
+  END
+END Reduce;
+
+PROCEDURE Increase(VAR a: Digits; b: Digits; carry: INTEGER);
+VAR i, t: INTEGER;
+BEGIN FOR i := 0 TO Room - 1 DO t := a[i] + b[i] + carry; a[i] := t MOD 10; carry := t DIV 10 END
+END Increase;
+
+(* The number d with `drop` places taken off, or added if drop is negative. more says that there was something below d. *)
+PROCEDURE Finish(d: Digits; negative: BOOLEAN; drop: INTEGER; more: BOOLEAN; scale, rule: INTEGER; VAR result: Value): INTEGER;
+VAR out, none: Digits; i, first, n, status: INTEGER; up: BOOLEAN;
+BEGIN
+  first := 0; status := Ok;
+  FOR i := 0 TO Room - 1 DO IF (i + drop >= 0) & (i + drop < Room) THEN out[i] := d[i + drop] END END;
+  IF drop > 0 THEN
+    first := d[drop - 1]; i := 0; WHILE ~more & (i < drop - 1) DO more := d[i] # 0; INC(i) END
+  END;
+  IF (first # 0) OR more THEN
+    IF rule = Exact THEN status := Inexact END;
+    (* 5 is half of ten: LIMITS.md#fixed-by-the-standard *)
+    up := (rule = HalfUp) & (first >= 5) OR (rule = HalfEven) & ((first > 5) OR (first = 5) & (more OR ODD(out[0])));
+    IF up THEN Increase(out, none, 1) END
+  END;
+  IF status = Ok THEN
+    IF Convert(out, negative, n) THEN result.coefficient := n; result.scale := scale ELSE status := Overflow END
+  END
+RETURN status
+END Finish;
+
+PROCEDURE Check(scale, rule: INTEGER): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  status := Ok;
+  IF (scale < 0) OR (scale > MaxScale) THEN status := ScaleLimit
+  ELSIF (rule < Exact) OR (rule > HalfUp) THEN status := InvalidRule END
+RETURN status
+END Check;
+
+(* ---- Arithmetic ---- *)
+
+PROCEDURE Larger(a, b: INTEGER): INTEGER;
+BEGIN IF a < b THEN a := b END
+RETURN a
+END Larger;
+
+PROCEDURE LongSum(a, b: Value; minus: BOOLEAN; VAR sum: Value): INTEGER;
+VAR da, db: Digits; scale: INTEGER; na, nb: BOOLEAN;
+BEGIN
+  scale := Larger(a.scale, b.scale); Fill(a.coefficient, scale - a.scale, da); Fill(b.coefficient, scale - b.scale, db);
+  na := a.coefficient < 0; nb := (b.coefficient < 0) # minus;
+  IF na = nb THEN Increase(da, db, 0)
+  ELSIF Order(da, db) >= 0 THEN Reduce(da, db)
+  ELSE Reduce(db, da); da := db; na := nb END
+RETURN Finish(da, na, 0, FALSE, scale, Exact, sum)
+END LongSum;
+
+PROCEDURE Sum(a, b: Value; minus: BOOLEAN; VAR sum: Value): INTEGER;
+VAR x, y, scale, status: INTEGER;
+BEGIN
+  x := a.coefficient; y := b.coefficient; scale := Larger(a.scale, b.scale);
+  IF Widen(x, scale - a.scale) & Widen(y, scale - b.scale) & Within(x, Half) & Within(y, Half) THEN
+    IF minus THEN y := -y END; sum.coefficient := x + y; sum.scale := scale; status := Ok
+  ELSE status := LongSum(a, b, minus, sum) END
+RETURN status
+END Sum;
+
+(** a + b, exactly. The sum has the larger scale of the two: 1.5 + 0.25 is 1.75. Overflow if it does not fit. *)
+PROCEDURE Add*(a, b: Value; VAR sum: Value): INTEGER;
+RETURN Sum(a, b, FALSE, sum)
+END Add;
+
+(** a - b, exactly. The difference has the larger scale of the two. Overflow if it does not fit. *)
+PROCEDURE Subtract*(a, b: Value; VAR difference: Value): INTEGER;
+RETURN Sum(a, b, TRUE, difference)
+END Subtract;
+
+PROCEDURE LongProduct(a, b: Value; scale, rule: INTEGER; VAR product: Value): INTEGER;
+VAR da, db, d: Digits; i, k, t: INTEGER;
+BEGIN
+  Fill(a.coefficient, 0, da); Fill(b.coefficient, 0, db);
+  FOR i := 0 TO Most - 1 DO   (* LIMITS.md#fixed-by-the-standard *)
+    t := 0;
+    FOR k := 0 TO Most DO       (* one more for what is carried. LIMITS.md#fixed-by-the-standard *)
+      INC(t, d[i + k] + da[i] * db[k]); d[i + k] := t MOD 10; t := t DIV 10
+    END
+  END
+RETURN Finish(d, (a.coefficient < 0) # (b.coefficient < 0), a.scale + b.scale - scale, FALSE, scale, rule, product)
+END LongProduct;
+
+(* x with another scale. *)
+PROCEDURE Fit(x: INTEGER; from, scale, rule: INTEGER; VAR result: Value; VAR status: INTEGER): BOOLEAN;
+VAR done: BOOLEAN;
+BEGIN
+  done := FALSE;
+  IF from <= scale THEN done := Widen(x, scale - from); IF done THEN result.coefficient := x; result.scale := scale; status := Ok END
+  ELSIF (from - scale <= MaxScale) & Within(x, Math.MaxInt) THEN status := Rounded(x, power[from - scale], scale, rule, result); done := TRUE END
+RETURN done
+END Fit;
+
+(** a * b with `scale` digits behind the point, rounded once by `rule`: `Multiply(price, rate, 2, HalfUp, tax)`.
+    Statuses: ScaleLimit, InvalidRule, Overflow, and Inexact with the rule Exact. *)
+PROCEDURE Multiply*(a, b: Value; scale, rule: INTEGER; VAR product: Value): INTEGER;
+VAR status: INTEGER; done: BOOLEAN;
+BEGIN
+  status := Check(scale, rule);
+  IF status = Ok THEN
+    done := FALSE;
+    IF Narrow(a.coefficient, b.coefficient) THEN
+      done := Fit(a.coefficient * b.coefficient, a.scale + b.scale, scale, rule, product, status)
+    END;
+    IF ~done THEN status := LongProduct(a, b, scale, rule, product) END
+  END
+RETURN status
+END Multiply;
+
+(* One digit more than wanted, and whether anything is left, are enough for every rule. *)
+PROCEDURE LongQuotient(a, b: Value; scale, rule: INTEGER; VAR quotient: Value): INTEGER;
+VAR over, under, rest, q, none: Digits; i, k, shift: INTEGER;
+BEGIN
+  shift := b.scale - a.scale + scale + 1;
+  Fill(a.coefficient, Larger(shift, 0), over); Fill(b.coefficient, Larger(-shift, 0), under);
+  FOR i := Room - 1 TO 0 BY -1 DO
+    FOR k := Room - 1 TO 1 BY -1 DO rest[k] := rest[k - 1] END; rest[0] := over[i];
+    WHILE Order(rest, under) >= 0 DO Reduce(rest, under); INC(q[i]) END
+  END
+RETURN Finish(q, (a.coefficient < 0) # (b.coefficient < 0), 1, Order(rest, none) # 0, scale, rule, quotient)
+END LongQuotient;
+
+(*! Do several people share an amount? The rounded shares need not add up to it: 7 times 9.26 is not 64.83. Multiply the share, subtract
+    that from the amount, and give the difference to somebody. *)
+(** a / b with `scale` digits behind the point, rounded once by `rule`.
+    Statuses: ScaleLimit, InvalidRule, DivideByZero, Overflow, and Inexact with the rule Exact. *)
+PROCEDURE Divide*(a, b: Value; scale, rule: INTEGER; VAR quotient: Value): INTEGER;
+VAR n, d, shift, status: INTEGER;
+BEGIN
+  status := Check(scale, rule);
+  IF (status = Ok) & (b.coefficient = 0) THEN status := DivideByZero END;
+  IF status = Ok THEN
+    n := a.coefficient; d := b.coefficient; shift := b.scale - a.scale + scale;
+    IF Widen(n, Larger(shift, 0)) & Widen(d, Larger(-shift, 0)) THEN status := Rounded(n, d, scale, rule, quotient)
+    ELSE status := LongQuotient(a, b, scale, rule, quotient) END
+  END
+RETURN status
+END Divide;
+
+PROCEDURE LongQuantize(x: Value; scale, rule: INTEGER; VAR result: Value): INTEGER;
+VAR d: Digits;
+BEGIN Fill(x.coefficient, 0, d)
+RETURN Finish(d, x.coefficient < 0, x.scale - scale, FALSE, scale, rule, result)
+END LongQuantize;
+
+(*! Do you want to round a number, or show it with two digits? This does it. *)
+(** The number `x` with `scale` digits behind the point, rounded by `rule` if digits go: `Quantize(x, 2, HalfEven, y)` makes 12.345 to
+    12.34, and scale 4 makes it 12.3450. Statuses: ScaleLimit, InvalidRule, Overflow, and Inexact with the rule Exact. *)
+PROCEDURE Quantize*(x: Value; scale, rule: INTEGER; VAR result: Value): INTEGER;
+VAR status: INTEGER;
+BEGIN
+  status := Check(scale, rule);
+  IF status = Ok THEN
+    IF ~Fit(x.coefficient, x.scale, scale, rule, result, status) THEN status := LongQuantize(x, scale, rule, result) END
+  END
+RETURN status
+END Quantize;
+
+PROCEDURE LongCompare(a, b: Value; scale: INTEGER): INTEGER;
+VAR da, db: Digits; order: INTEGER;
+BEGIN
+  Fill(a.coefficient, scale - a.scale, da); Fill(b.coefficient, scale - b.scale, db);
+  IF (a.coefficient < 0) & (b.coefficient >= 0) THEN order := -1
+  ELSIF (a.coefficient >= 0) & (b.coefficient < 0) THEN order := 1
+  ELSIF a.coefficient < 0 THEN order := Order(db, da)
+  ELSE order := Order(da, db) END
+RETURN order
+END LongCompare;
+
+(** -1 if `a` is less than `b`, 0 if they are equal, 1 if `a` is greater. Only the size counts: 1.5 and 1.50 are equal.
+    It never fails. *)
+PROCEDURE Compare*(a, b: Value): INTEGER;
+VAR x, y, scale, order: INTEGER;
+BEGIN
+  x := a.coefficient; y := b.coefficient; scale := Larger(a.scale, b.scale);
+  IF Widen(x, scale - a.scale) & Widen(y, scale - b.scale) THEN order := ORD(x > y) - ORD(x < y)
+  ELSE order := LongCompare(a, b, scale) END
+RETURN order
+END Compare;
+
+(* ---- Text ---- *)
+
+(** Read a number from a part of an array: an optional minus, digits, and if there is a point, digits behind it too. The scale is the
+    number of digits behind the point. The whole part has to be the number.
+
+    Statuses: InvalidRange, Syntax, ScaleLimit, Overflow. `errorAt` is the index in `src` of the first byte that is wrong, or the end
+    of the part if something is missing there. After Ok and InvalidRange it is -1. *)
+PROCEDURE Parse*(src: ARRAY OF BYTE; part: Bytes.Range; VAR value: Value; VAR errorAt: INTEGER): INTEGER;
+VAR i, stop, b, n, limit, scale, status, at: INTEGER; negative, point, whole, fraction: BOOLEAN;
+BEGIN
+  status := Ok; at := -1; n := 0; scale := 0; negative := FALSE; point := FALSE; whole := FALSE; fraction := FALSE;
+  IF ~Bytes.ValidRange(LEN(src), part.start, part.count) THEN status := InvalidRange
+  ELSE
+    i := part.start; stop := i + part.count;
+    IF i < stop THEN IF src[i] = 45 THEN negative := TRUE; INC(i) END END;
+    limit := Math.MinInt; IF ~negative THEN limit := -Math.MaxInt END;
+    WHILE (i < stop) & (status = Ok) DO
+      b := src[i];
+      IF (b >= 48) & (b <= 57) THEN
+        IF point THEN fraction := TRUE; INC(scale); IF scale > MaxScale THEN status := ScaleLimit; at := i END
+        ELSE whole := TRUE END;
+        IF status = Ok THEN
+          IF n < (limit + b - 48 + 9) DIV 10 THEN status := Overflow; at := i ELSE n := n * 10 - (b - 48) END
+        END
+      ELSIF (b = 46) & ~point & whole THEN point := TRUE
+      ELSE status := Syntax; at := i END;
+      INC(i)
+    END;
+    IF (status = Ok) & (~whole OR point & ~fraction) THEN status := Syntax; at := stop END;
+    IF status = Ok THEN value.coefficient := n; IF ~negative THEN value.coefficient := -n END; value.scale := scale END
+  END;
+  errorAt := at
+RETURN status
+END Parse;
+
+(** Write `x` to the start of `dst`, with all digits of its scale, so 12.50 stays 12.50. The result is the number of bytes, at most MaxText.
+    It is -1 if `dst` is too small; then nothing was written. There is no zero at the end. *)
+PROCEDURE Format*(x: Value; VAR dst: ARRAY OF BYTE): INTEGER;
+VAR d: Digits; i, top, count, p: INTEGER;
+BEGIN
+  Fill(x.coefficient, 0, d); top := Room - 1;
+  WHILE (top > x.scale) & (d[top] = 0) DO DEC(top) END;
+  count := top + 1 + ORD(x.coefficient < 0) + ORD(x.scale > 0);
+  IF LEN(dst) < count THEN count := -1
+  ELSE
+    p := 0; IF x.coefficient < 0 THEN dst[p] := 45; INC(p) END;
+    FOR i := top TO 0 BY -1 DO
+      dst[p] := 48 + d[i]; INC(p);
+      IF (x.scale > 0) & (i = x.scale) THEN dst[p] := 46; INC(p) END
+    END
+  END
+RETURN count
+END Format;
+
+PROCEDURE Prepare;
+VAR i: INTEGER;
+BEGIN
+  power[0] := 1; FOR i := 1 TO MaxScale DO power[i] := power[i - 1] * 10 END;
+  FOR i := 0 TO MaxScale DO widest[i] := Math.MaxInt DIV power[i] END
+END Prepare;
+
+BEGIN Prepare
+END Decimal.
