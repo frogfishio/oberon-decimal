@@ -53,8 +53,8 @@ export PATH="$HOME/.frogfish/gritpack/bin:$PATH"
 gritpack install oberon
 oberon new bill
 cd bill
-gritpack add @oberon/decimal '=1.0.0'
-gritpack add @oberon/stdlib '=1.0.0'
+gritpack add @oberon/decimal 1.0.1
+gritpack add @oberon/stdlib 1.0.0
 ```
 
 Then put the program above in `src/main.ob` and run it with `oberon run`.
@@ -184,4 +184,4 @@ The tests were run on macOS arm64 and Linux x86-64, with Oberon 1.2.0 and, on Li
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Depends only on `@oberon/stdlib` 1.0.0.
+MIT, see [LICENSE](LICENSE). Depends only on `@oberon/stdlib` 1.0.0 or any later 1.x.
