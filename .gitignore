@@ -1,3 +1,6 @@
+/.gritpack/
+packages/
+*.bin
 /.bosun/
 QUALIFICATION.md
 /evidence/

@@ -3,11 +3,12 @@ name = "@oberon/decimal"
 version = "0.1.0"
 dialect = "oberon/07z"
 encoding = "source/utf8"
-description = "Exact bounded decimal values."
+description = "Exact decimal numbers for amounts of money and the like: parse, add, round to a scale and format, with a 64-bit coefficient, any scale, and no floating point or memory allocated."
+keywords = ["oberon", "oberon-07z", "decimal", "money", "rounding", "half-even", "fixed-point"]
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-files = ["src/**", "README.md", "LICENSE"]
+files = ["src/**", "README.md", "LIMITS.md", "LICENSE"]
 
 [dependencies]
 "@oberon/stdlib" = "=1.0.0"

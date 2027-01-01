@@ -1,11 +1,135 @@
+(* SPDX-FileCopyrightText: Copyright (C) Alexander R. Croft *)
+(* SPDX-License-Identifier: MIT *)
+(** Exact decimal numbers, such as amounts of money: a signed 64-bit coefficient
+    and a scale, the count of digits after the point, so that 2.50 is 250 at
+    scale 2. A scale may be any number from 0 up. Parsing, adding, rounding to a
+    scale and formatting work digit by digit, never through floating point,
+    allocate no memory, and change nothing when they fail. *)
 MODULE Decimal;
 IMPORT Bytes, Math;
-CONST Ok* = 0; InvalidRange* = 1; Syntax* = 2; ScaleLimit* = 3; TooLong* = 4; Overflow* = 5; Inexact* = 6; InvalidRule* = 7;
+
+CONST
+  Ok* = 0; InvalidRange* = 1; Syntax* = 2; InvalidScale* = 3; Overflow* = 4; Inexact* = 5; InvalidRule* = 6;
   Exact* = 0; HalfEven* = 1; TowardZero* = 2;
-TYPE Value* = RECORD coefficient, scale: INTEGER END;
-  Digits = ARRAY 38 OF INTEGER;
-PROCEDURE Coefficient*(x: Value): INTEGER; RETURN x.coefficient END Coefficient;
-PROCEDURE Scale*(x: Value): INTEGER; RETURN x.scale END Scale;
+  (* Each digit is one of ten, and HalfEven turns at half of ten. LIMITS.md#half-even *)
+  Base = 10; Half = Base DIV 2;
+  Zero = ORD("0"); Nine = ORD("9"); Minus = ORD("-"); Point = ORD(".");
+  (* The most digits a coefficient has: those of Math.MaxInt. LIMITS.md#coefficient *)
+  Width = 19;
+  (* The most digits of an operand moved to the other's scale whose sum may still
+     be a coefficient. LIMITS.md#coefficient *)
+  Room = Width + 1;
+  (* Room, and one digit for the carry of a sum. LIMITS.md#coefficient *)
+  Span = Room + 1;
+
+TYPE
+  (** A decimal number, Coefficient(x) × 10^-Scale(x). The default record is 0
+      at scale 0, and a copy is a value of its own. *)
+  Value* = RECORD coefficient, scale: INTEGER END;
+  (* Decimal digits of a magnitude, the last digit first. *)
+  Digits = ARRAY Span OF INTEGER;
+
+(** The coefficient of x: x is Coefficient(x) × 10^-Scale(x). *)
+PROCEDURE Coefficient*(x: Value): INTEGER;
+RETURN x.coefficient
+END Coefficient;
+
+(** The scale of x: how many of its digits stand after the point. *)
+PROCEDURE Scale*(x: Value): INTEGER;
+RETURN x.scale
+END Scale;
+
+(* The most negative number a coefficient of this sign may be accumulated to:
+   magnitudes are gathered as negative numbers, so that Math.MinInt has room. *)
+PROCEDURE Bound(negative: BOOLEAN): INTEGER;
+VAR limit: INTEGER;
+BEGIN
+  IF negative THEN limit := Math.MinInt ELSE limit := -Math.MaxInt END
+RETURN limit
+END Bound;
+
+(* n × Base − digit, for n ≤ 0. FALSE, with n unchanged, if that passes limit. *)
+PROCEDURE Push(VAR n: INTEGER; digit, limit: INTEGER): BOOLEAN;
+VAR ok: BOOLEAN;
+BEGIN
+  ok := n >= (limit + digit + Base - 1) DIV Base;
+  IF ok THEN n := n * Base - digit END
+RETURN ok
+END Push;
+
+(* The last digit of n ≤ 0, which n then loses. *)
+PROCEDURE Last(VAR n: INTEGER): INTEGER;
+VAR q, digit: INTEGER;
+BEGIN
+  q := n DIV Base; IF n MOD Base # 0 THEN INC(q) END;
+  digit := q * Base - n; n := q
+RETURN digit
+END Last;
+
+(* How many digits n has. 0 has none. *)
+PROCEDURE Count(n: INTEGER): INTEGER;
+VAR c, digit: INTEGER;
+BEGIN
+  c := 0; IF n > 0 THEN n := -n END;
+  WHILE n # 0 DO digit := Last(n); INC(c) END
+RETURN c
+END Count;
+
+(* Whether n, moved shift places to the left, has more than room digits. *)
+PROCEDURE Wide(n, shift, room: INTEGER): BOOLEAN;
+RETURN (n # 0) & (shift > room - Count(n))
+END Wide;
+
+(* All digits zero. *)
+PROCEDURE Clear(VAR d: Digits);
+VAR i: INTEGER;
+BEGIN
+  FOR i := 0 TO Span - 1 DO d[i] := 0 END
+END Clear;
+
+(* The digits of the magnitude of n, moved shift places to the left. The caller
+   has made sure that they fit. *)
+PROCEDURE Fill(n, shift: INTEGER; VAR d: Digits);
+VAR i: INTEGER;
+BEGIN
+  Clear(d); IF n > 0 THEN n := -n END; i := shift;
+  WHILE n # 0 DO d[i] := Last(n); INC(i) END
+END Fill;
+
+(* Digit i of d, where the digits past the end are zero. *)
+PROCEDURE Digit(VAR d: Digits; i: INTEGER): INTEGER;
+VAR digit: INTEGER;
+BEGIN
+  digit := 0; IF (i >= 0) & (i < Span) THEN digit := d[i] END
+RETURN digit
+END Digit;
+
+(* Adds one to d. *)
+PROCEDURE Increment(VAR d: Digits);
+VAR i, carry, t: INTEGER;
+BEGIN
+  carry := 1;
+  FOR i := 0 TO Span - 1 DO t := d[i] + carry; d[i] := t MOD Base; carry := t DIV Base END
+END Increment;
+
+(* The coefficient with digits d and this sign, or FALSE if there is none. *)
+PROCEDURE Convert(VAR d: Digits; negative: BOOLEAN; VAR n: INTEGER): BOOLEAN;
+VAR i, limit: INTEGER; ok: BOOLEAN;
+BEGIN
+  n := 0; ok := TRUE; limit := Bound(negative); i := Span - 1;
+  WHILE ok & (i >= 0) DO ok := Push(n, d[i], limit); DEC(i) END;
+  IF ok & ~negative THEN n := -n END
+RETURN ok
+END Convert;
+
+(** Reads the decimal number in the part.count bytes of src from part.start: an
+    optional minus, one digit or more, and optionally a point and one digit or
+    more, such as -12.50. Its scale is the count of digits after the point, which
+    may be any. Returns Ok and sets value, with errorAt -1; or InvalidRange if the
+    part is not within src, with errorAt -1; Syntax at the first byte that cannot
+    belong to a number, or at the end of the part if it stops too soon; or
+    Overflow at the digit with which the coefficient no longer fits. value is set
+    only on Ok. *)
 PROCEDURE Parse*(src: ARRAY OF BYTE; part: Bytes.Range; VAR value: Value; VAR errorAt: INTEGER): INTEGER;
 VAR i, stop, b, n, scale, status, at, limit: INTEGER; neg, point, whole, frac: BOOLEAN; v: Value;
 BEGIN
@@ -13,18 +137,14 @@ BEGIN
   IF ~Bytes.ValidRange(LEN(src), part.start, part.count) THEN status := InvalidRange
   ELSE
     i := part.start; stop := i + part.count;
-    IF i < stop THEN IF src[i] = 45 THEN neg := TRUE; INC(i) END END;
+    IF i < stop THEN IF src[i] = Minus THEN neg := TRUE; INC(i) END END;
+    limit := Bound(neg);
     WHILE (i < stop) & (status = Ok) DO
       b := src[i];
-      IF (b >= 48) & (b <= 57) THEN
-        IF point THEN frac := TRUE; INC(scale); IF scale > 18 THEN status := ScaleLimit; at := i END
-        ELSE whole := TRUE END;
-        IF status = Ok THEN
-          limit := Math.MinInt; IF ~neg THEN limit := -Math.MaxInt END;
-          IF n < (limit + b - 48 + 9) DIV 10 THEN status := Overflow; at := i
-          ELSE n := n*10 - (b-48) END
-        END
-      ELSIF (b = 46) & ~point & whole THEN point := TRUE
+      IF (b >= Zero) & (b <= Nine) THEN
+        IF point THEN frac := TRUE; INC(scale) ELSE whole := TRUE END;
+        IF ~Push(n, b - Zero, limit) THEN status := Overflow; at := i END
+      ELSIF (b = Point) & ~point & whole THEN point := TRUE
       ELSE status := Syntax; at := i END;
       INC(i)
     END;
@@ -35,96 +155,101 @@ BEGIN
     END
   END;
   errorAt := at
-RETURN status END Parse;
-PROCEDURE Fill(n, shift: INTEGER; VAR d: Digits);
-VAR i, q: INTEGER;
-BEGIN
-  IF n > 0 THEN n := -n END; i := shift;
-  WHILE n # 0 DO
-    q := n DIV 10; IF (n MOD 10) # 0 THEN INC(q) END;
-    d[i] := q*10-n; n := q; INC(i)
-  END
-END Fill;
-PROCEDURE Convert(VAR d: Digits; negative: BOOLEAN; VAR n: INTEGER): BOOLEAN;
-VAR i, limit: INTEGER; ok: BOOLEAN;
-BEGIN
-  n := 0; ok := TRUE; limit := Math.MinInt; IF ~negative THEN limit := -Math.MaxInt END;
-  FOR i := 37 TO 0 BY -1 DO
-    IF ok THEN
-      IF n < (limit + d[i] + 9) DIV 10 THEN ok := FALSE ELSE n := n*10-d[i] END
-    END
-  END;
-  IF ok & ~negative THEN n := -n END
-RETURN ok END Convert;
+RETURN status
+END Parse;
+
+(** Sets sum to a + b, exactly, at the greater of their two scales. Returns Ok,
+    or Overflow if the sum has no coefficient, and then sum is unchanged. An
+    operand that would not fit once moved to the other's scale may still cancel:
+    1 + -0.9223372036854775808 is 0.0776627963145224192. sum may be a or b. *)
 PROCEDURE Add*(a, b: Value; VAR sum: Value): INTEGER;
-VAR da, db, out: Digits; scale, i, carry, cmp, t, n, status: INTEGER; na, nb, neg: BOOLEAN; v: Value;
+VAR da, db, out: Digits; scale, i, carry, cmp, t, n, status: INTEGER; neg: BOOLEAN; v: Value;
 BEGIN
   scale := a.scale; IF b.scale > scale THEN scale := b.scale END;
-  Fill(a.coefficient, scale-a.scale, da); Fill(b.coefficient, scale-b.scale, db);
-  na := a.coefficient < 0; nb := b.coefficient < 0; neg := na; carry := 0;
-  IF na = nb THEN
-    FOR i := 0 TO 37 DO t := da[i]+db[i]+carry; out[i] := t MOD 10; carry := t DIV 10 END
+  IF Wide(a.coefficient, scale - a.scale, Room) OR Wide(b.coefficient, scale - b.scale, Room) THEN
+    status := Overflow
   ELSE
-    cmp := 0; i := 37;
-    WHILE (i >= 0) & (cmp = 0) DO
-      IF da[i] > db[i] THEN cmp := 1 ELSIF da[i] < db[i] THEN cmp := -1 END; DEC(i)
-    END;
-    IF cmp < 0 THEN neg := nb END;
-    FOR i := 0 TO 37 DO
-      IF cmp >= 0 THEN t := da[i]-db[i]-carry ELSE t := db[i]-da[i]-carry END;
-      IF t < 0 THEN t := t+10; carry := 1 ELSE carry := 0 END; out[i] := t
-    END
-  END;
-  IF (carry # 0) OR ~Convert(out, neg, n) THEN status := Overflow
-  ELSE v.coefficient := n; v.scale := scale; sum := v; status := Ok END
-RETURN status END Add;
-PROCEDURE Quantize*(x: Value; scale, rule: INTEGER; VAR result: Value): INTEGER;
-VAR d, out: Digits; i, shift, n, status, carry, t: INTEGER; discarded, up, neg: BOOLEAN; v: Value;
-BEGIN
-  status := Ok;
-  IF (scale < 0) OR (scale > 18) THEN status := ScaleLimit
-  ELSIF (rule < Exact) OR (rule > TowardZero) THEN status := InvalidRule
-  ELSE
-    neg := x.coefficient < 0; Fill(x.coefficient, 0, d);
-    IF scale >= x.scale THEN
-      shift := scale-x.scale; FOR i := 0 TO 37-shift DO out[i+shift] := d[i] END
+    Fill(a.coefficient, scale - a.scale, da); Fill(b.coefficient, scale - b.scale, db);
+    neg := a.coefficient < 0; carry := 0;
+    IF neg = (b.coefficient < 0) THEN
+      FOR i := 0 TO Span - 1 DO t := da[i] + db[i] + carry; out[i] := t MOD Base; carry := t DIV Base END
     ELSE
-      shift := x.scale-scale; discarded := FALSE;
-      FOR i := 0 TO shift-1 DO IF d[i] # 0 THEN discarded := TRUE END END;
-      FOR i := shift TO 37 DO out[i-shift] := d[i] END;
-      IF discarded & (rule = Exact) THEN status := Inexact
-      ELSIF rule = HalfEven THEN
-        up := d[shift-1] > 5;
-        IF d[shift-1] = 5 THEN
-          up := (out[0] MOD 2) = 1;
-          FOR i := 0 TO shift-2 DO IF d[i] # 0 THEN up := TRUE END END
-        END;
-        IF up THEN
-          carry := 1; FOR i := 0 TO 37 DO t := out[i]+carry; out[i] := t MOD 10; carry := t DIV 10 END
-        END
+      cmp := 0; i := Span - 1;
+      WHILE (i >= 0) & (cmp = 0) DO
+        IF da[i] > db[i] THEN cmp := 1 ELSIF da[i] < db[i] THEN cmp := -1 END; DEC(i)
+      END;
+      IF cmp < 0 THEN neg := b.coefficient < 0 END;
+      FOR i := 0 TO Span - 1 DO
+        IF cmp >= 0 THEN t := da[i] - db[i] - carry ELSE t := db[i] - da[i] - carry END;
+        IF t < 0 THEN t := t + Base; carry := 1 ELSE carry := 0 END; out[i] := t
       END
     END;
-    IF status = Ok THEN
-      IF ~Convert(out, neg, n) THEN status := Overflow
-      ELSE v.coefficient := n; v.scale := scale; result := v END
-    END
+    IF ~Convert(out, neg, n) THEN status := Overflow
+    ELSE v.coefficient := n; v.scale := scale; sum := v; status := Ok END
   END
-RETURN status END Quantize;
-PROCEDURE Format*(x: Value; VAR dst: ARRAY OF BYTE): INTEGER;
-VAR d: Digits; i, top, count, p: INTEGER; neg: BOOLEAN;
+RETURN status
+END Add;
+
+(** Sets result to x at scale, which may be any number from 0 up. Adding digits
+    is exact. Dropping them follows rule: Exact refuses to drop any that is not
+    zero; HalfEven rounds to the nearer, and a tie to the even last digit, so
+    2.345 is 2.34 and 2.355 is 2.36; TowardZero drops them. Returns Ok; or
+    InvalidScale for a scale below 0, InvalidRule for another rule, Inexact
+    under Exact, or Overflow if the result has no coefficient, and then result
+    is unchanged. result may be x. *)
+PROCEDURE Quantize*(x: Value; scale, rule: INTEGER; VAR result: Value): INTEGER;
+VAR d, out: Digits; i, shift, first, n, status: INTEGER; discarded, rest: BOOLEAN; v: Value;
 BEGIN
-  Fill(x.coefficient, 0, d); top := 37;
-  WHILE (top > 0) & (d[top] = 0) DO DEC(top) END;
-  IF top < x.scale THEN top := x.scale END;
-  neg := x.coefficient < 0; count := top+1;
-  IF neg THEN INC(count) END; IF x.scale > 0 THEN INC(count) END;
-  IF LEN(dst) < count THEN count := -1
+  status := Ok;
+  IF scale < 0 THEN status := InvalidScale
+  ELSIF (rule < Exact) OR (rule > TowardZero) THEN status := InvalidRule
+  ELSIF scale >= x.scale THEN
+    shift := scale - x.scale;
+    IF Wide(x.coefficient, shift, Width) THEN status := Overflow ELSE Fill(x.coefficient, shift, out) END
   ELSE
-    p := 0; IF neg THEN dst[p] := 45; INC(p) END;
-    FOR i := top TO 0 BY -1 DO
-      dst[p] := 48+d[i]; INC(p);
-      IF (x.scale > 0) & (i = x.scale) THEN dst[p] := 46; INC(p) END
+    shift := x.scale - scale; Fill(x.coefficient, 0, d); Clear(out); discarded := FALSE; rest := FALSE;
+    FOR i := 0 TO Span - 1 DO
+      IF i >= shift THEN out[i - shift] := d[i]
+      ELSIF d[i] # 0 THEN discarded := TRUE; IF i < shift - 1 THEN rest := TRUE END
+      END
+    END;
+    IF discarded & (rule = Exact) THEN status := Inexact
+    ELSIF rule = HalfEven THEN
+      (* first is the digit just after the ones kept: past Half rounds away from
+         zero; exactly Half with nothing after it rounds to the even neighbour. *)
+      first := Digit(d, shift - 1);
+      IF (first > Half) OR (first = Half) & (rest OR ODD(out[0])) THEN Increment(out) END
     END
+  END;
+  IF status = Ok THEN
+    IF ~Convert(out, x.coefficient < 0, n) THEN status := Overflow
+    ELSE v.coefficient := n; v.scale := scale; result := v END
   END
-RETURN count END Format;
+RETURN status
+END Quantize;
+
+(** Writes x to dst from dst[0] as text Parse reads back to the same value:
+    a minus if it is negative, the digits, and a point before the last
+    Scale(x) of them, with zeros before the point where needed, so 5 at scale 2
+    is 0.05. Writes no terminator, and returns how many bytes it wrote; or -1,
+    writing nothing, if dst is too short. *)
+PROCEDURE Format*(x: Value; VAR dst: ARRAY OF BYTE): INTEGER;
+VAR n, digits, room, count, p, i: INTEGER;
+BEGIN
+  digits := Count(x.coefficient); IF digits = 0 THEN digits := 1 END;
+  room := LEN(dst); IF x.coefficient < 0 THEN DEC(room) END; IF x.scale > 0 THEN DEC(room) END;
+  IF (room < digits) OR (room <= x.scale) THEN count := -1
+  ELSE
+    IF digits <= x.scale THEN digits := x.scale + 1 END;
+    count := LEN(dst) - room + digits; p := count;
+    n := x.coefficient; IF n > 0 THEN n := -n END;
+    FOR i := 0 TO digits - 1 DO
+      IF (i = x.scale) & (i > 0) THEN DEC(p); dst[p] := Point END;
+      DEC(p); dst[p] := Zero + Last(n)
+    END;
+    IF x.coefficient < 0 THEN dst[0] := Minus END
+  END
+RETURN count
+END Format;
+
 END Decimal.

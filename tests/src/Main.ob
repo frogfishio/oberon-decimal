@@ -1,436 +1,320 @@
+(* SPDX-FileCopyrightText: Copyright (C) Alexander R. Croft *)
+(* SPDX-License-Identifier: MIT *)
 MODULE Main;
 IMPORT D := Decimal, Bytes, Math;
-(* Oracle: arbitrary-precision decimal quantization and integer scale alignment,
-   generated offline; coefficients below are exact decimal results. *)
-PROCEDURE OracleVectors;
-VAR b: ARRAY 32 OF BYTE; part: Bytes.Range; a, c, v: D.Value; at: INTEGER;
+
+CONST Offset = 3;          (* numbers stand this far into buf, to test positions *)
+  Wide = 1000;              (* a scale far above what a coefficient has digits for *)
+  Mark = 126;               (* "~", around every number and in every unwritten byte *)
+TYPE Text = ARRAY 64 OF CHAR;
+VAR ta, tb: Text;                  (* the texts of the test at hand *)
+  tc: Text;                         (* a value to see whether a result was kept *)
+  buf: ARRAY Wide + 64 OF BYTE;     (* the bytes of the text being read *)
+  out: ARRAY Wide + 64 OF BYTE;     (* what Format wrote *)
+
+(* Put t, up to its 0X, into buf from Offset, between marks, and say where. *)
+PROCEDURE Put(t: ARRAY OF CHAR; VAR part: Bytes.Range);
+VAR i: INTEGER;
 BEGIN
-  b[0] := 45;
-  b[1] := 57;
-  b[2] := 50;
-  b[3] := 50;
-  b[4] := 51;
-  b[5] := 51;
-  b[6] := 55;
-  b[7] := 50;
-  b[8] := 48;
-  b[9] := 51;
-  b[10] := 54;
-  b[11] := 56;
-  b[12] := 53;
-  b[13] := 52;
-  b[14] := 55;
-  b[15] := 55;
-  b[16] := 53;
-  b[17] := 56;
-  b[18] := 48;
-  b[19] := 56;
-  part.start := 0; part.count := 20; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT(D.Quantize(a, 0, D.Exact, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = Math.MinInt) & (D.Scale(v) = 0));
-  b[0] := 57;
-  b[1] := 46;
-  b[2] := 57;
-  b[3] := 57;
-  b[4] := 53;
-  part.start := 0; part.count := 5; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT(D.Quantize(a, 2, D.HalfEven, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = 1000) & (D.Scale(v) = 2));
-  b[0] := 45;
-  b[1] := 57;
-  b[2] := 46;
-  b[3] := 57;
-  b[4] := 57;
-  b[5] := 53;
-  part.start := 0; part.count := 6; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT(D.Quantize(a, 2, D.HalfEven, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = -1000) & (D.Scale(v) = 2));
-  b[0] := 50;
-  b[1] := 46;
-  b[2] := 51;
-  b[3] := 52;
-  b[4] := 53;
-  part.start := 0; part.count := 5; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT(D.Quantize(a, 2, D.HalfEven, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = 234) & (D.Scale(v) = 2));
-  b[0] := 50;
-  b[1] := 46;
-  b[2] := 51;
-  b[3] := 53;
-  b[4] := 53;
-  part.start := 0; part.count := 5; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT(D.Quantize(a, 2, D.HalfEven, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = 236) & (D.Scale(v) = 2));
-  b[0] := 45;
-  b[1] := 50;
-  b[2] := 46;
-  b[3] := 51;
-  b[4] := 52;
-  b[5] := 53;
-  part.start := 0; part.count := 6; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT(D.Quantize(a, 2, D.HalfEven, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = -234) & (D.Scale(v) = 2));
-  b[0] := 45;
-  b[1] := 50;
-  b[2] := 46;
-  b[3] := 51;
-  b[4] := 53;
-  b[5] := 53;
-  part.start := 0; part.count := 6; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT(D.Quantize(a, 2, D.HalfEven, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = -236) & (D.Scale(v) = 2));
-  b[0] := 45;
-  b[1] := 55;
-  b[2] := 46;
-  b[3] := 57;
-  b[4] := 57;
-  b[5] := 57;
-  part.start := 0; part.count := 6; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT(D.Quantize(a, 2, D.TowardZero, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = -799) & (D.Scale(v) = 2));
-  b[0] := 49;
-  part.start := 0; part.count := 1; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  b[0] := 48;
-  b[1] := 46;
-  b[2] := 48;
-  b[3] := 48;
-  b[4] := 48;
-  b[5] := 48;
-  b[6] := 48;
-  b[7] := 48;
-  b[8] := 48;
-  b[9] := 48;
-  b[10] := 48;
-  b[11] := 48;
-  b[12] := 48;
-  b[13] := 48;
-  b[14] := 48;
-  b[15] := 48;
-  b[16] := 48;
-  b[17] := 48;
-  b[18] := 48;
-  b[19] := 49;
-  part.start := 0; part.count := 20; ASSERT(D.Parse(b, part, c, at) = D.Ok);
-  ASSERT(D.Add(a, c, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = 1000000000000000001) & (D.Scale(v) = 18));
-  b[0] := 45;
-  b[1] := 57;
-  part.start := 0; part.count := 2; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  b[0] := 45;
-  b[1] := 48;
-  b[2] := 46;
-  b[3] := 48;
-  b[4] := 48;
-  b[5] := 48;
-  b[6] := 48;
-  b[7] := 48;
-  b[8] := 48;
-  b[9] := 48;
-  b[10] := 48;
-  b[11] := 48;
-  b[12] := 48;
-  b[13] := 48;
-  b[14] := 48;
-  b[15] := 48;
-  b[16] := 48;
-  b[17] := 48;
-  b[18] := 48;
-  b[19] := 48;
-  b[20] := 49;
-  part.start := 0; part.count := 21; ASSERT(D.Parse(b, part, c, at) = D.Ok);
-  ASSERT(D.Add(a, c, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = -9000000000000000001) & (D.Scale(v) = 18));
-  b[0] := 57;
-  part.start := 0; part.count := 1; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  b[0] := 48;
-  b[1] := 46;
-  b[2] := 50;
-  b[3] := 50;
-  b[4] := 51;
-  b[5] := 51;
-  b[6] := 55;
-  b[7] := 50;
-  b[8] := 48;
-  b[9] := 51;
-  b[10] := 54;
-  b[11] := 56;
-  b[12] := 53;
-  b[13] := 52;
-  b[14] := 55;
-  b[15] := 55;
-  b[16] := 53;
-  b[17] := 56;
-  b[18] := 48;
-  b[19] := 55;
-  part.start := 0; part.count := 20; ASSERT(D.Parse(b, part, c, at) = D.Ok);
-  ASSERT(D.Add(a, c, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = 9223372036854775807) & (D.Scale(v) = 18));
-  b[0] := 57;
-  part.start := 0; part.count := 1; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  b[0] := 48;
-  b[1] := 46;
-  b[2] := 50;
-  b[3] := 50;
-  b[4] := 51;
-  b[5] := 51;
-  b[6] := 55;
-  b[7] := 50;
-  b[8] := 48;
-  b[9] := 51;
-  b[10] := 54;
-  b[11] := 56;
-  b[12] := 53;
-  b[13] := 52;
-  b[14] := 55;
-  b[15] := 55;
-  b[16] := 53;
-  b[17] := 56;
-  b[18] := 48;
-  b[19] := 56;
-  part.start := 0; part.count := 20; ASSERT(D.Parse(b, part, c, at) = D.Ok);
-  ASSERT(D.Add(a, c, v) = D.Overflow);
-END OracleVectors;
+  FOR i := 0 TO LEN(buf) - 1 DO buf[i] := Mark END;
+  i := 0;
+  WHILE (i < LEN(t)) & (t[i] # 0X) DO buf[Offset + i] := ORD(t[i]); INC(i) END;
+  part.start := Offset; part.count := i
+END Put;
+
+(* got is the value t stands for. *)
+PROCEDURE Read(t: ARRAY OF CHAR; VAR got: D.Value);
+VAR part: Bytes.Range; at: INTEGER;
+BEGIN
+  Put(t, part); at := 7;
+  ASSERT((D.Parse(buf, part, got, at) = D.Ok) & (at = -1))
+END Read;
+
+(* x is coefficient at scale. *)
+PROCEDURE Is(x: D.Value; coefficient, scale: INTEGER);
+BEGIN
+  ASSERT((D.Coefficient(x) = coefficient) & (D.Scale(x) = scale))
+END Is;
+
+(* x and y are the same coefficient at the same scale. *)
+PROCEDURE Same(x, y: D.Value): BOOLEAN;
+RETURN (D.Coefficient(x) = D.Coefficient(y)) & (D.Scale(x) = D.Scale(y))
+END Same;
+
+(* Parse refuses t with status, saying the error is at byte at of t, and leaves
+   the value as it was. *)
+PROCEDURE Refused(t: ARRAY OF CHAR; status, at: INTEGER);
+VAR part: Bytes.Range; v, was: D.Value; where: INTEGER;
+BEGIN
+  tc := "-12.5"; Read(tc, v); was := v; Put(t, part); where := 7;
+  ASSERT((D.Parse(buf, part, v, where) = status) & (where = Offset + at));
+  ASSERT(Same(v, was))
+END Refused;
+
+(* t parses to coefficient at scale. *)
+PROCEDURE Reads(t: ARRAY OF CHAR; coefficient, scale: INTEGER);
+VAR x: D.Value;
+BEGIN
+  Read(t, x); Is(x, coefficient, scale)
+END Reads;
+
+(* What Format returns for the value t stands for, written to dst. *)
+PROCEDURE Into(t: ARRAY OF CHAR; VAR dst: ARRAY OF BYTE): INTEGER;
+VAR x: D.Value;
+BEGIN
+  Read(t, x)
+RETURN D.Format(x, dst)
+END Into;
+
+(* x formats as t, followed by nothing written, and t reads back as x. *)
+PROCEDURE Shows(x: D.Value; t: ARRAY OF CHAR);
+VAR i, n: INTEGER; part: Bytes.Range; back: D.Value; at: INTEGER;
+BEGIN
+  FOR i := 0 TO LEN(out) - 1 DO out[i] := Mark END;
+  n := D.Format(x, out);
+  i := 0;
+  WHILE (i < LEN(t)) & (t[i] # 0X) DO ASSERT(out[i] = ORD(t[i])); INC(i) END;
+  ASSERT((n = i) & (out[n] = Mark));
+  part.start := 0; part.count := n;
+  ASSERT((D.Parse(out, part, back, at) = D.Ok) & Same(back, x))
+END Shows;
+
+(* The value t stands for formats as shown. *)
+PROCEDURE Writes(t, shown: ARRAY OF CHAR);
+VAR x: D.Value;
+BEGIN
+  Read(t, x); Shows(x, shown)
+END Writes;
+
+(* Quantize x to scale by rule is coefficient at that scale. *)
+PROCEDURE Quantized(x: D.Value; scale, rule, coefficient: INTEGER);
+VAR v: D.Value;
+BEGIN
+  tc := "77.7"; Read(tc, v);
+  ASSERT(D.Quantize(x, scale, rule, v) = D.Ok); Is(v, coefficient, scale)
+END Quantized;
+
+(* Quantize x to scale by rule says status, and leaves the result as it was. *)
+PROCEDURE Refuses(x: D.Value; scale, rule, status: INTEGER);
+VAR v, kept: D.Value;
+BEGIN
+  tc := "77.7"; Read(tc, v); kept := v;
+  ASSERT(D.Quantize(x, scale, rule, v) = status);
+  ASSERT(Same(v, kept))
+END Refuses;
+
+(* Quantize the value t stands for to scale by rule is coefficient at that scale. *)
+PROCEDURE Rounds(t: ARRAY OF CHAR; scale, rule, coefficient: INTEGER);
+VAR x: D.Value;
+BEGIN
+  Read(t, x); Quantized(x, scale, rule, coefficient)
+END Rounds;
+
+(* Quantize the value t stands for to scale by rule says status. *)
+PROCEDURE Declines(t: ARRAY OF CHAR; scale, rule, status: INTEGER);
+VAR x: D.Value;
+BEGIN
+  Read(t, x); Refuses(x, scale, rule, status)
+END Declines;
+
+(* The sum of the values a and b stand for is coefficient at scale. *)
+PROCEDURE Sum(a, b: ARRAY OF CHAR; coefficient, scale: INTEGER);
+VAR x, y, v: D.Value;
+BEGIN
+  Read(a, x); Read(b, y); tc := "77.7"; Read(tc, v);
+  ASSERT(D.Add(x, y, v) = D.Ok); Is(v, coefficient, scale);
+  ASSERT(D.Add(y, x, v) = D.Ok); Is(v, coefficient, scale)
+END Sum;
+
+(* The values a and b stand for have no sum, and the sum is left as it was. *)
+PROCEDURE NoSum(a, b: ARRAY OF CHAR);
+VAR x, y, v, old: D.Value;
+BEGIN
+  Read(a, x); Read(b, y); tc := "77.7"; Read(tc, v); old := v;
+  ASSERT(D.Add(x, y, v) = D.Overflow); ASSERT(Same(v, old));
+  ASSERT(D.Add(y, x, v) = D.Overflow); ASSERT(Same(v, old))
+END NoSum;
+
+PROCEDURE Parsing;
+VAR v, old: D.Value; part: Bytes.Range; at: INTEGER;
+BEGIN
+  ta := "0"; Reads(ta, 0, 0); ta := "7"; Reads(ta, 7, 0); ta := "-7"; Reads(ta, -7, 0);
+  ta := "2.50"; Reads(ta, 250, 2); ta := "-0.05"; Reads(ta, -5, 2); ta := "-0.00"; Reads(ta, 0, 2); ta := "007.10"; Reads(ta, 710, 2);
+  ta := "9223372036854775807"; Reads(ta, Math.MaxInt, 0);
+  ta := "-9223372036854775808"; Reads(ta, Math.MinInt, 0);
+  ta := "-922337203685477580.8"; Reads(ta, Math.MinInt, 1);
+  ta := "0.9223372036854775807"; Reads(ta, Math.MaxInt, 19);
+  ta := "0.0000000000000000000000001"; Reads(ta, 1, 25);
+  ta := "-0.0000000000000000000000000000000000000000000000000"; Reads(ta, 0, 49);
+  ta := "9223372036854775808"; Refused(ta, D.Overflow, 18);
+  ta := "-9223372036854775809"; Refused(ta, D.Overflow, 19);
+  ta := "0.92233720368547758070"; Refused(ta, D.Overflow, 21);
+  ta := ""; Refused(ta, D.Syntax, 0);
+  ta := "-"; Refused(ta, D.Syntax, 1);
+  ta := "1."; Refused(ta, D.Syntax, 2);
+  ta := ".5"; Refused(ta, D.Syntax, 0);
+  ta := "-.5"; Refused(ta, D.Syntax, 1);
+  ta := "1..2"; Refused(ta, D.Syntax, 2);
+  ta := "1.2.3"; Refused(ta, D.Syntax, 3);
+  ta := "+1"; Refused(ta, D.Syntax, 0);
+  ta := "--1"; Refused(ta, D.Syntax, 1);
+  ta := "1e5"; Refused(ta, D.Syntax, 1);
+  ta := " 1"; Refused(ta, D.Syntax, 0);
+  ta := "1 "; Refused(ta, D.Syntax, 1);
+  ta := "1,000"; Refused(ta, D.Syntax, 1);
+  (* Only the part is read: the marks around it are not. *)
+  ta := "12.5"; Put(ta, part); part.count := 2; ASSERT((D.Parse(buf, part, v, at) = D.Ok) & (at = -1)); Is(v, 12, 0);
+  part.start := -1; old := v; at := 7;
+  ASSERT((D.Parse(buf, part, v, at) = D.InvalidRange) & (at = -1) & Same(v, old));
+  part.start := LEN(buf) - 1; part.count := 2;
+  ASSERT((D.Parse(buf, part, v, at) = D.InvalidRange) & Same(v, old) & (at = -1));
+  (* An empty part at the very end of the array is in range, and nothing past it is read. *)
+  part.start := LEN(buf); part.count := 0; at := 7;
+  ASSERT((D.Parse(buf, part, v, at) = D.Syntax) & (at = LEN(buf)) & Same(v, old))
+END Parsing;
+
+(* A scale of any size, up to Wide digits after the point. *)
+PROCEDURE Scales;
+VAR v, w, x: D.Value; part: Bytes.Range; at, i: INTEGER;
+BEGIN
+  ta := "0."; Put(ta, part);
+  FOR i := 1 TO Wide - 1 DO buf[Offset + 1 + i] := ORD("0") END;
+  buf[Offset + 1 + Wide] := ORD("3"); part.count := Wide + 2;
+  ASSERT((D.Parse(buf, part, v, at) = D.Ok) & (at = -1)); Is(v, 3, Wide);
+  FOR i := 0 TO LEN(out) - 1 DO out[i] := Mark END;
+  ASSERT(D.Format(v, out) = Wide + 2);
+  ASSERT((out[0] = ORD("0")) & (out[1] = ORD(".")) & (out[Wide] = ORD("0")) & (out[Wide + 1] = ORD("3")) & (out[Wide + 2] = Mark));
+  FOR i := 2 TO Wide DO ASSERT(out[i] = ORD("0")) END;
+  Quantized(v, Wide + 5, D.Exact, 300000);
+  Quantized(v, Wide - 1, D.HalfEven, 0);
+  Quantized(v, 0, D.TowardZero, 0);
+  Refuses(v, Wide - 1, D.Exact, D.Inexact);
+  Refuses(v, Wide + 19, D.Exact, D.Overflow);
+  Refuses(v, Math.MaxInt, D.Exact, D.Overflow);
+  ta := "0"; Rounds(ta, Wide, D.Exact, 0);
+  ta := "-0.00"; Rounds(ta, Math.MaxInt, D.Exact, 0);
+  ta := "5"; Read(ta, w); x := w; ASSERT((D.Add(w, v, w) = D.Overflow) & Same(w, x));
+  ta := "0"; Read(ta, w); ASSERT(D.Add(w, v, w) = D.Ok); Is(w, 3, Wide);
+  ASSERT(D.Add(v, v, w) = D.Ok); Is(w, 6, Wide);
+  ta := "0.000"; tb := "2"; Sum(ta, tb, 2000, 3);
+  ta := "-0.000"; tb := "-0.0000"; Sum(ta, tb, 0, 4)
+END Scales;
+
+PROCEDURE Adding;
+VAR a, b, v: D.Value;
+BEGIN
+  ta := "0.1"; tb := "0.2"; Sum(ta, tb, 3, 1);
+  ta := "1.20"; tb := "0.3"; Sum(ta, tb, 150, 2);
+  ta := "1.5"; tb := "-1.5"; Sum(ta, tb, 0, 1);
+  ta := "-1.5"; tb := "0.25"; Sum(ta, tb, -125, 2);
+  ta := "-1.5"; tb := "-0.25"; Sum(ta, tb, -175, 2);
+  ta := "1"; tb := "-0.001"; Sum(ta, tb, 999, 3);
+  ta := "-1000"; tb := "0.001"; Sum(ta, tb, -999999, 3);
+  ta := "9223372036854775806"; tb := "1"; Sum(ta, tb, Math.MaxInt, 0);
+  ta := "-9223372036854775807"; tb := "-1"; Sum(ta, tb, Math.MinInt, 0);
+  ta := "9223372036854775807"; tb := "-9223372036854775808"; Sum(ta, tb, -1, 0);
+  (* Moved to the other's scale, an operand may pass 19 digits and still cancel. *)
+  ta := "1000000000000000000"; tb := "-922337203685477580.8"; Sum(ta, tb, 776627963145224192, 1);
+  ta := "1"; tb := "-0.9223372036854775808"; Sum(ta, tb, 776627963145224192, 19);
+  ta := "0.5"; tb := "0.0000000000000000001"; Sum(ta, tb, 5000000000000000001, 19);
+  ta := "922337203685477580.6"; tb := "0.0000000000000000001"; NoSum(ta, tb);
+  ta := "9223372036854775807"; tb := "1"; NoSum(ta, tb);
+  ta := "-9223372036854775808"; tb := "-1"; NoSum(ta, tb);
+  ta := "1"; tb := "0.0000000000000000001"; NoSum(ta, tb);
+  ta := "10"; tb := "-0.9223372036854775808"; NoSum(ta, tb);
+  ta := "922337203685477581"; tb := "0.0"; NoSum(ta, tb);
+  (* The sum may be one of the operands. *)
+  ta := "1.20"; Read(ta, a); ta := "0.3"; Read(ta, b);
+  ASSERT(D.Add(a, b, a) = D.Ok); Is(a, 150, 2);
+  ASSERT(D.Add(a, a, a) = D.Ok); Is(a, 300, 2);
+  ta := "9223372036854775807"; Read(ta, v); ta := "1"; Read(ta, b);
+  ASSERT((D.Add(v, b, v) = D.Overflow) & (D.Coefficient(v) = Math.MaxInt))
+END Adding;
+
+PROCEDURE Rounding;
+VAR a: D.Value;
+BEGIN
+  ta := "2.345"; Rounds(ta, 2, D.HalfEven, 234);
+  ta := "2.355"; Rounds(ta, 2, D.HalfEven, 236);
+  ta := "-2.345"; Rounds(ta, 2, D.HalfEven, -234);
+  ta := "-2.355"; Rounds(ta, 2, D.HalfEven, -236);
+  ta := "2.3451"; Rounds(ta, 2, D.HalfEven, 235);
+  ta := "2.3449"; Rounds(ta, 2, D.HalfEven, 234);
+  ta := "2.346"; Rounds(ta, 2, D.HalfEven, 235);
+  ta := "0.5"; Rounds(ta, 0, D.HalfEven, 0);
+  ta := "1.5"; Rounds(ta, 0, D.HalfEven, 2);
+  ta := "-0.5000000001"; Rounds(ta, 0, D.HalfEven, -1);
+  ta := "9.995"; Rounds(ta, 2, D.HalfEven, 1000);
+  ta := "-9.995"; Rounds(ta, 2, D.HalfEven, -1000);
+  ta := "0.00000000000000000000000005"; Rounds(ta, 25, D.HalfEven, 0);
+  ta := "0.00000000000000000000000015"; Rounds(ta, 25, D.HalfEven, 2);
+  ta := "0.0000000000000000000000000500001"; Rounds(ta, 25, D.HalfEven, 1);
+  (* More digits dropped than a coefficient holds: the digit just after the
+     ones kept lies past every digit there is, and is 0. *)
+  ta := "0.0000000000000000000005"; Rounds(ta, 0, D.HalfEven, 0);
+  ta := "-7.999"; Rounds(ta, 2, D.TowardZero, -799);
+  ta := "7.999"; Rounds(ta, 0, D.TowardZero, 7);
+  ta := "-2.359"; Rounds(ta, 2, D.TowardZero, -235);
+  ta := "2.340"; Rounds(ta, 2, D.Exact, 234);
+  ta := "2.3"; Rounds(ta, 4, D.Exact, 23000);
+  ta := "-2.3"; Rounds(ta, 4, D.HalfEven, -23000);
+  ta := "-9223372036854775808"; Rounds(ta, 0, D.Exact, Math.MinInt);
+  ta := "-922337203685477580.8"; Rounds(ta, 1, D.TowardZero, Math.MinInt);
+  ta := "922337203685477580.7"; Rounds(ta, 0, D.HalfEven, 922337203685477581);
+  ta := "0.9223372036854775807"; Rounds(ta, 0, D.HalfEven, 1);
+  ta := "1"; Rounds(ta, 18, D.Exact, 1000000000000000000);
+  ta := "-9.22337203685477580"; Rounds(ta, 18, D.Exact, Math.MinInt + 8);
+  ta := "2.345"; Declines(ta, 2, D.Exact, D.Inexact);
+  ta := "0.0000000000000000000000001"; Declines(ta, 24, D.Exact, D.Inexact);
+  ta := "1"; Declines(ta, 19, D.Exact, D.Overflow);
+  ta := "922337203685477580.7"; Declines(ta, 2, D.Exact, D.Overflow);
+  ta := "-922337203685477580.8"; Declines(ta, 2, D.HalfEven, D.Overflow);
+  ta := "-1"; Declines(ta, 19, D.TowardZero, D.Overflow);
+  ta := "1.5"; Declines(ta, -1, D.Exact, D.InvalidScale);
+  ta := "1.5"; Declines(ta, Math.MinInt, D.HalfEven, D.InvalidScale);
+  ta := "1.5"; Declines(ta, 0, D.TowardZero + 1, D.InvalidRule);
+  ta := "1.5"; Declines(ta, 0, D.Exact - 1, D.InvalidRule);
+  (* The result may be x. *)
+  ta := "2.345"; Read(ta, a);
+  ASSERT((D.Quantize(a, 2, D.Exact, a) = D.Inexact) & (D.Coefficient(a) = 2345) & (D.Scale(a) = 3));
+  ASSERT(D.Quantize(a, 2, D.HalfEven, a) = D.Ok); Is(a, 234, 2)
+END Rounding;
+
+PROCEDURE Formatting;
+VAR four: ARRAY 4 OF BYTE; three: ARRAY 3 OF BYTE; five: ARRAY 5 OF BYTE; one: ARRAY 1 OF BYTE;
+    full: ARRAY 21 OF BYTE; i: INTEGER;
+BEGIN
+  ta := "0"; tb := "0"; Writes(ta, tb); ta := "7"; tb := "7"; Writes(ta, tb); ta := "-7"; tb := "-7"; Writes(ta, tb);
+  ta := "1.50"; tb := "1.50"; Writes(ta, tb); ta := "-0.05"; tb := "-0.05"; Writes(ta, tb); ta := "0.05"; tb := "0.05"; Writes(ta, tb);
+  ta := "-0.000"; tb := "0.000"; Writes(ta, tb); ta := "007.10"; tb := "7.10"; Writes(ta, tb); ta := "10.0"; tb := "10.0"; Writes(ta, tb);
+  ta := "123.456"; tb := "123.456"; Writes(ta, tb);
+  ta := "9223372036854775807"; tb := "9223372036854775807"; Writes(ta, tb);
+  ta := "-9223372036854775808"; tb := "-9223372036854775808"; Writes(ta, tb);
+  ta := "-922337203685477580.8"; tb := "-922337203685477580.8"; Writes(ta, tb);
+  ta := "-0.9223372036854775808"; tb := "-0.9223372036854775808"; Writes(ta, tb);
+  ta := "0.0000000000000000000000001"; tb := "0.0000000000000000000000001"; Writes(ta, tb);
+  (* A buffer just long enough is filled; one a byte short is left as it was. *)
+  ta := "1.50"; ASSERT(Into(ta, four) = 4);
+  ASSERT((four[0] = ORD("1")) & (four[1] = ORD(".")) & (four[2] = ORD("5")) & (four[3] = ORD("0")));
+  FOR i := 0 TO 2 DO three[i] := Mark END;
+  ta := "1.50"; ASSERT((Into(ta, three) = -1) & (three[0] = Mark) & (three[1] = Mark) & (three[2] = Mark));
+  ta := "-0.05"; ASSERT((Into(ta, five) = 5) & (five[0] = ORD("-")) & (five[4] = ORD("5")));
+  FOR i := 0 TO 3 DO four[i] := Mark END;
+  ta := "-0.05"; ASSERT((Into(ta, four) = -1) & (four[0] = Mark) & (four[3] = Mark));
+  ta := "-12"; ASSERT((Into(ta, three) = 3) & (three[0] = ORD("-")) & (three[2] = ORD("2")));
+  ta := "1234"; ASSERT(Into(ta, three) = -1);
+  ta := "0.000"; ASSERT((Into(ta, four) = -1) & (four[0] = Mark));
+  ta := "8"; ASSERT((Into(ta, one) = 1) & (one[0] = ORD("8")));
+  ta := "-8"; ASSERT(Into(ta, one) = -1);
+  ta := "-922337203685477580.8"; ASSERT((Into(ta, full) = 21) & (full[0] = ORD("-")) & (full[19] = ORD(".")))
+END Formatting;
 
 PROCEDURE main(): INTEGER;
-VAR b: ARRAY 128 OF BYTE; out: ARRAY 32 OF BYTE; short: ARRAY 3 OF BYTE;
-    part: Bytes.Range; a, c, v, old: D.Value; at, n, i, expected: INTEGER;
 BEGIN
-  part.start := 0; expected := 3;
-  b[0] := 48;
-  b[1] := 46;
-  b[2] := 49;
-  part.count := 3; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  b[0] := 48;
-  b[1] := 46;
-  b[2] := 50;
-  part.count := 3; ASSERT(D.Parse(b, part, c, at) = D.Ok);
-  ASSERT(D.Add(a, c, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = expected) & (D.Scale(v) = 1));
-  b[0] := 49;
-  b[1] := 46;
-  b[2] := 50;
-  b[3] := 48;
-  part.count := 4; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  b[0] := 48;
-  b[1] := 46;
-  b[2] := 51;
-  part.count := 3; ASSERT(D.Parse(b, part, c, at) = D.Ok);
-  ASSERT(D.Add(a, c, a) = D.Ok);
-  ASSERT((D.Coefficient(a) = 150) & (D.Scale(a) = 2));
-  FOR i := 0 TO 31 DO out[i] := 88 END; n := D.Format(a, out);
-  ASSERT((n = 4) & (out[0] = 49) & (out[1] = 46) & (out[2] = 53) & (out[3] = 48) & (out[4] = 88));
-  short[0] := 88; short[1] := 88; short[2] := 88;
-  ASSERT((D.Format(a, short) = -1) & (short[0] = 88) & (short[1] = 88) & (short[2] = 88));
-  b[0] := 50;
-  b[1] := 46;
-  b[2] := 51;
-  b[3] := 52;
-  b[4] := 53;
-  part.count := 5; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  old := a;
-  ASSERT(D.Quantize(a, 2, D.Exact, a) = D.Inexact);
-  ASSERT(D.Coefficient(a) = D.Coefficient(old));
-  ASSERT(D.Quantize(a, 2, D.HalfEven, a) = D.Ok);
-  ASSERT(D.Coefficient(a) = 234);
-  b[0] := 45;
-  b[1] := 50;
-  b[2] := 46;
-  b[3] := 51;
-  b[4] := 53;
-  b[5] := 53;
-  part.count := 6; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT(D.Quantize(a, 2, D.HalfEven, a) = D.Ok);
-  ASSERT(D.Coefficient(a) = -236);
-  b[0] := 45;
-  b[1] := 57;
-  b[2] := 50;
-  b[3] := 50;
-  b[4] := 51;
-  b[5] := 51;
-  b[6] := 55;
-  b[7] := 50;
-  b[8] := 48;
-  b[9] := 51;
-  b[10] := 54;
-  b[11] := 56;
-  b[12] := 53;
-  b[13] := 52;
-  b[14] := 55;
-  b[15] := 55;
-  b[16] := 53;
-  b[17] := 56;
-  b[18] := 48;
-  b[19] := 56;
-  part.count := 20; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT(D.Coefficient(a) = Math.MinInt);
-  b[0] := 57;
-  b[1] := 50;
-  b[2] := 50;
-  b[3] := 51;
-  b[4] := 51;
-  b[5] := 55;
-  b[6] := 50;
-  b[7] := 48;
-  b[8] := 51;
-  b[9] := 54;
-  b[10] := 56;
-  b[11] := 53;
-  b[12] := 52;
-  b[13] := 55;
-  b[14] := 55;
-  b[15] := 53;
-  b[16] := 56;
-  b[17] := 48;
-  b[18] := 55;
-  part.count := 19; ASSERT(D.Parse(b, part, c, at) = D.Ok);
-  ASSERT(D.Coefficient(c) = Math.MaxInt);
-  ASSERT(D.Add(a, c, v) = D.Ok);
-  ASSERT(D.Coefficient(v) = -1);
-  b[0] := 57;
-  b[1] := 50;
-  b[2] := 50;
-  b[3] := 51;
-  b[4] := 51;
-  b[5] := 55;
-  b[6] := 50;
-  b[7] := 48;
-  b[8] := 51;
-  b[9] := 54;
-  b[10] := 56;
-  b[11] := 53;
-  b[12] := 52;
-  b[13] := 55;
-  b[14] := 55;
-  b[15] := 53;
-  b[16] := 56;
-  b[17] := 48;
-  part.count := 18; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  b[0] := 45;
-  b[1] := 57;
-  b[2] := 50;
-  b[3] := 50;
-  b[4] := 51;
-  b[5] := 51;
-  b[6] := 55;
-  b[7] := 50;
-  b[8] := 48;
-  b[9] := 51;
-  b[10] := 54;
-  b[11] := 56;
-  b[12] := 53;
-  b[13] := 52;
-  b[14] := 55;
-  b[15] := 55;
-  b[16] := 53;
-  b[17] := 56;
-  b[18] := 48;
-  b[19] := 46;
-  b[20] := 48;
-  part.count := 21; ASSERT(D.Parse(b, part, c, at) = D.Ok);
-  ASSERT(D.Add(a, c, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = 0) & (D.Scale(v) = 1));
-  b[0] := 45;
-  b[1] := 48;
-  b[2] := 46;
-  b[3] := 48;
-  b[4] := 48;
-  part.count := 5; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT((D.Coefficient(a) = 0) & (D.Scale(a) = 2));
-  ASSERT(D.Quantize(a, -1, D.Exact, a) = D.ScaleLimit);
-  b[0] := 48;
-  b[1] := 46;
-  b[2] := 49;
-  b[3] := 50;
-  b[4] := 51;
-  b[5] := 52;
-  b[6] := 53;
-  b[7] := 54;
-  b[8] := 55;
-  b[9] := 56;
-  b[10] := 57;
-  b[11] := 48;
-  b[12] := 49;
-  b[13] := 50;
-  b[14] := 51;
-  b[15] := 52;
-  b[16] := 53;
-  b[17] := 54;
-  b[18] := 55;
-  b[19] := 56;
-  b[20] := 57;
-  part.count := 21; ASSERT(D.Parse(b, part, a, at) = D.ScaleLimit);
-  b[0] := 49;
-  b[1] := 46;
-  b[2] := 46;
-  b[3] := 50;
-  part.count := 4; ASSERT(D.Parse(b, part, a, at) = D.Syntax);
-  part.start := -1; old := a;
-  ASSERT(D.Parse(b, part, a, at) = D.InvalidRange);
-  ASSERT((at = -1) & (D.Coefficient(a) = D.Coefficient(old)));
-  b[0] := 57;
-  b[1] := 50;
-  b[2] := 50;
-  b[3] := 51;
-  b[4] := 51;
-  b[5] := 55;
-  b[6] := 50;
-  b[7] := 48;
-  b[8] := 51;
-  b[9] := 54;
-  b[10] := 56;
-  b[11] := 53;
-  b[12] := 52;
-  b[13] := 55;
-  b[14] := 55;
-  b[15] := 53;
-  b[16] := 56;
-  b[17] := 49;
-  part.start := 0; part.count := 18; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  b[0] := 45;
-  b[1] := 48;
-  b[2] := 46;
-  b[3] := 51;
-  part.start := 0; part.count := 4; ASSERT(D.Parse(b, part, c, at) = D.Ok);
-  ASSERT(D.Add(a, c, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = 9223372036854775807) & (D.Scale(v) = 1));
-  b[0] := 57;
-  b[1] := 50;
-  b[2] := 50;
-  b[3] := 51;
-  b[4] := 51;
-  b[5] := 55;
-  b[6] := 50;
-  b[7] := 48;
-  b[8] := 51;
-  b[9] := 54;
-  b[10] := 56;
-  b[11] := 53;
-  b[12] := 52;
-  b[13] := 55;
-  b[14] := 55;
-  b[15] := 53;
-  b[16] := 56;
-  b[17] := 48;
-  b[18] := 55;
-  part.start := 0; part.count := 19; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  b[0] := 49;
-  part.start := 0; part.count := 1; ASSERT(D.Parse(b, part, c, at) = D.Ok);
-  old := a; v := a;
-  ASSERT(D.Add(a, c, v) = D.Overflow);
-  ASSERT((D.Coefficient(v) = D.Coefficient(old)) & (D.Scale(v) = D.Scale(old)));
-  ASSERT(D.Quantize(a, 1, D.Exact, v) = D.Overflow);
-  ASSERT(D.Coefficient(v) = D.Coefficient(old));
-  ASSERT(D.Quantize(a, 0, 99, v) = D.InvalidRule);
-  ASSERT(D.Coefficient(v) = D.Coefficient(old));
-  b[0] := 45;
-  b[1] := 50;
-  b[2] := 46;
-  b[3] := 51;
-  b[4] := 53;
-  b[5] := 57;
-  part.start := 0; part.count := 6; ASSERT(D.Parse(b, part, a, at) = D.Ok);
-  ASSERT(D.Quantize(a, 2, D.TowardZero, v) = D.Ok);
-  ASSERT((D.Coefficient(v) = -235) & (D.Scale(v) = 2));
-  OracleVectors();
+  Parsing;
+  Adding;
+  Rounding;
+  Formatting;
+  Scales;
 RETURN 0 END main;
 END Main.

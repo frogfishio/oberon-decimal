@@ -1,0 +1,72 @@
+(* SPDX-FileCopyrightText: Copyright (C) Alexander R. Croft *)
+(* SPDX-License-Identifier: MIT *)
+MODULE Main;
+(* Add up the amounts on standard input, one to a line, and print their exact
+   sum, then the sum rounded to the cent. A line that holds no number is
+   reported on standard error, with the byte at which it goes wrong, and left
+   out, and the program then ends with status 1. *)
+IMPORT Decimal, Bytes, IO, C := IO.Console, Text;
+
+CONST Longest = 4096;                  (* the longest line we accept *)
+VAR line: ARRAY Longest OF BYTE;        (* the line read *)
+    used: INTEGER;                      (* how much of line is used *)
+    long: BOOLEAN;                      (* line was cut short at Longest *)
+    sum: Decimal.Value;                 (* of the amounts so far *)
+    number, exit: INTEGER;              (* the line read, from 1, and the status *)
+
+PROCEDURE Refuse(why: STRING);
+BEGIN
+  ASSERT(C.ErrorLine("line " + Text.FromInt(number) + ": " + why) = IO.Ok); exit := 1
+END Refuse;
+
+PROCEDURE Take;
+VAR part: Bytes.Range; amount: Decimal.Value; status, at: INTEGER;
+BEGIN
+  INC(number);
+  IF (used > 0) & (line[used - 1] = 13) THEN DEC(used) END;
+  part.start := 0; part.count := used;
+  IF long THEN Refuse("longer than " + Text.FromInt(Longest) + " bytes")
+  ELSIF used > 0 THEN
+    status := Decimal.Parse(line, part, amount, at);
+    IF status = Decimal.Syntax THEN Refuse("not a number, at byte " + Text.FromInt(at + 1))
+    ELSIF status = Decimal.Overflow THEN Refuse("too many digits, at byte " + Text.FromInt(at + 1))
+    ELSIF Decimal.Add(sum, amount, sum) = Decimal.Overflow THEN Refuse("the sum grows too large")
+    END
+  END;
+  used := 0; long := FALSE
+END Take;
+
+(* Print x and a line feed. A sum has a sign, fewer than Longest digits after
+   its point, the point, and at most 19 digits before it. *)
+PROCEDURE Show(x: Decimal.Value);
+VAR text: ARRAY Longest + 24 OF BYTE; part: Bytes.Range; sent: INTEGER;
+BEGIN
+  part.start := 0; part.count := Decimal.Format(x, text);
+  ASSERT(part.count >= 0);
+  text[part.count] := 10; INC(part.count);
+  ASSERT(C.WriteAllRange(C.Stdout, text, part, sent) = IO.Ok)
+END Show;
+
+PROCEDURE main(): INTEGER;
+VAR chunk: ARRAY 4096 OF BYTE; size, got, i: INTEGER; cents: Decimal.Value;
+BEGIN
+  used := 0; long := FALSE; number := 0; exit := 0;
+  got := C.ReadSome(chunk, 0, LEN(chunk), size);
+  WHILE got = IO.Ok DO
+    FOR i := 0 TO size - 1 DO
+      IF chunk[i] = 10 THEN Take
+      ELSIF used < Longest THEN line[used] := chunk[i]; INC(used)
+      ELSE long := TRUE
+      END
+    END;
+    got := C.ReadSome(chunk, 0, LEN(chunk), size)
+  END;
+  ASSERT(got = IO.End);
+  IF (used > 0) OR long THEN Take END;
+  Show(sum);
+  IF Decimal.Quantize(sum, 2, Decimal.HalfEven, cents) = Decimal.Ok THEN Show(cents)
+  ELSE ASSERT(C.ErrorLine("the sum has more digits than a coefficient holds, in cents") = IO.Ok); exit := 1
+  END;
+  RETURN exit
+END main;
+END Main.

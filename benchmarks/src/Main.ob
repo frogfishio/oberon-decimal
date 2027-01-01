@@ -1,0 +1,41 @@
+(* SPDX-FileCopyrightText: Copyright (C) Alexander R. Croft *)
+(* SPDX-License-Identifier: MIT *)
+MODULE Main;
+(* Take as many thousand amounts as the argument says, each as a till does: read
+   it from text, add it to a running total, round the total to the cent, and
+   write that out. *)
+IMPORT Decimal, Bytes, Process, Text;
+
+CONST Kinds = 8;
+VAR list: ARRAY 256 OF BYTE; size: INTEGER;
+    parts: ARRAY Kinds + 1 OF Bytes.Range;   (* the amounts, and then 0 *)
+
+PROCEDURE Add(k: INTEGER; amount: STRING);
+VAR bytes: BYTES; i: INTEGER;
+BEGIN
+  bytes := Text.Encode(amount);
+  FOR i := 0 TO LEN(bytes) - 1 DO list[size + i] := bytes[i] END;
+  parts[k].start := size; parts[k].count := LEN(bytes); INC(size, LEN(bytes))
+END Add;
+
+PROCEDURE main(): INTEGER;
+VAR text: STRING; out: ARRAY 32 OF BYTE; n, at, i, k, written: INTEGER;
+    amount, total, cents: Decimal.Value;
+BEGIN
+  ASSERT(Process.Argument(0, text) = Process.Ok); ASSERT(Text.ParseInt(text, n, at) = 0);
+  size := 0;
+  Add(0, "19.99"); Add(1, "-4.50"); Add(2, "1234.567"); Add(3, "-0.125");
+  Add(4, "0.01"); Add(5, "-1234.567"); Add(6, "-19.99"); Add(7, "4.615");
+  Add(Kinds, "0"); ASSERT(Decimal.Parse(list, parts[Kinds], total, at) = Decimal.Ok);
+  written := 0; k := 0;
+  FOR i := 1 TO n * 1000 DO
+    ASSERT(Decimal.Parse(list, parts[k], amount, at) = Decimal.Ok);
+    ASSERT(Decimal.Add(total, amount, total) = Decimal.Ok);
+    ASSERT(Decimal.Quantize(total, 2, Decimal.HalfEven, cents) = Decimal.Ok);
+    INC(written, Decimal.Format(cents, out));
+    k := (k + 1) MOD Kinds
+  END;
+  ASSERT(written > 0);
+  RETURN 0
+END main;
+END Main.

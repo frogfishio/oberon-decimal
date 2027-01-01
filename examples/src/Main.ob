@@ -1,0 +1,54 @@
+(* SPDX-FileCopyrightText: Copyright (C) Alexander R. Croft *)
+(* SPDX-License-Identifier: MIT *)
+MODULE Main;
+(* Add up a bill exactly, and round it to cents. *)
+IMPORT Decimal, Bytes, IO, C := IO.Console, Text;
+
+VAR text: ARRAY 64 OF BYTE;   (* the number at hand, as text *)
+
+(* Set value to the number written in s. *)
+PROCEDURE Read(s: STRING; VAR value: Decimal.Value);
+VAR bytes: BYTES; part: Bytes.Range; i, at: INTEGER;
+BEGIN
+  bytes := Text.Encode(s);
+  FOR i := 0 TO LEN(bytes) - 1 DO text[i] := bytes[i] END;
+  part.start := 0; part.count := LEN(bytes);
+  ASSERT(Decimal.Parse(text, part, value, at) = Decimal.Ok)
+END Read;
+
+(* Add the number written in s to total. *)
+PROCEDURE Plus(VAR total: Decimal.Value; s: STRING);
+VAR amount: Decimal.Value;
+BEGIN
+  Read(s, amount);
+  ASSERT(Decimal.Add(total, amount, total) = Decimal.Ok)
+END Plus;
+
+(* x, written out. *)
+PROCEDURE Show(x: Decimal.Value): STRING;
+VAR part: Bytes.Range; s: STRING; at: INTEGER;
+BEGIN
+  part.start := 0; part.count := Decimal.Format(x, text);
+  ASSERT((part.count >= 0) & (Text.DecodeField(text, part, s, at) = 0))
+RETURN s
+END Show;
+
+PROCEDURE main(): INTEGER;
+VAR sum, total, cents: Decimal.Value;
+BEGIN
+  Read("0.1", sum); Plus(sum, "0.2");
+  ASSERT(C.PrintLine("0.1 + 0.2 = " + Show(sum)) = IO.Ok);
+
+  Read("19.99", total); Plus(total, "4.50"); Plus(total, "0.125");
+  ASSERT(C.PrintLine("total " + Show(total)) = IO.Ok);
+
+  IF Decimal.Quantize(total, 2, Decimal.Exact, cents) = Decimal.Inexact THEN
+    ASSERT(C.PrintLine(Show(total) + " is not a whole number of cents") = IO.Ok)
+  END;
+  ASSERT(Decimal.Quantize(total, 2, Decimal.HalfEven, cents) = Decimal.Ok);
+  ASSERT(C.PrintLine("to the cent " + Show(cents)) = IO.Ok);
+  ASSERT(Decimal.Quantize(total, 2, Decimal.TowardZero, cents) = Decimal.Ok);
+  ASSERT(C.PrintLine("cut to the cent " + Show(cents)) = IO.Ok);
+  RETURN 0
+END main;
+END Main.

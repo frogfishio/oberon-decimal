@@ -1,115 +1,129 @@
 {
   "format": "oberon.bar/1",
   "promises": [
-    {
-      "id": "PARSE",
-      "statement": "Parses exact signed coefficients and scale with atomic errors.",
-      "clients": [
-        "self",
-        "demo"
-      ],
-      "faults": [
-        "parse"
-      ]
-    },
-    {
-      "id": "ROUND",
-      "statement": "Quantizes with exact and half-even semantics.",
-      "clients": [
-        "self"
-      ],
-      "faults": [
-        "round"
-      ]
-    },
-    {
-      "id": "FORMAT",
-      "statement": "Preserves scale and refuses short buffers atomically.",
-      "clients": [
-        "self",
-        "demo"
-      ],
-      "faults": [
-        "format"
-      ]
-    },
-    {
-      "id": "ADD",
-      "statement": "Aligns scales and permits cancellation before overflow.",
-      "clients": [
-        "self"
-      ],
-      "faults": [
-        "scale"
-      ]
-    }
+    { "id": "PARSE", "statement": "Reads a decimal number exactly as written: an optional minus, digits, and optionally a point and more digits, such as -12.50, which is the coefficient -1250 at scale 2. The coefficient may be any 64-bit integer, -9223372036854775808 included. Any other text, such as .5, 1., 1e3, +1 or a space, is Syntax, and a coefficient that does not fit is Overflow, each with the position of the first byte at fault; a part outside its array is InvalidRange with -1. On any of these the value is left as it was, and the bytes around the part are never read.",
+      "clients": ["self", "total"], "faults": ["parse-whole", "parse-minimum", "parse-at", "parse-end", "overflow-at", "parse-kept", "parse-range", "scale-count"] },
+    { "id": "ADD", "statement": "Adds two numbers exactly, at the greater of their scales, so 0.1 + 0.2 is 0.3 and 1.20 + 0.3 is 1.50. It says Overflow only when the sum has no 64-bit coefficient, even where one operand moved to the other's scale would not fit alone, as 1 + -0.9223372036854775808 is 0.0776627963145224192; and then the sum is left as it was.",
+      "clients": ["self", "total"], "faults": ["add-scale", "add-room", "add-borrow", "add-sign", "add-kept"] },
+    { "id": "ROUND", "statement": "Sets a number to any scale from 0 up. Adding digits is exact, or Overflow when the coefficient would not fit. Dropping them follows the rule asked for: Exact says Inexact rather than drop a digit that is not 0; HalfEven rounds to the nearer, and an exact half to the even neighbour, so 2.345 is 2.34, 2.355 is 2.36 and 2.3451 is 2.35; TowardZero drops them, so -7.999 is -7.99. A scale below 0 is InvalidScale and another rule InvalidRule. On anything but Ok the result is left as it was.",
+      "clients": ["self", "total"], "faults": ["round-even", "round-half", "round-rest", "exact", "toward-zero", "scale-floor", "rule-range", "round-kept"] },
+    { "id": "FORMAT", "statement": "Writes a number as text that reads back to the same coefficient and scale: a minus if it is negative, every digit its scale asks for, trailing zeros kept, and a 0 before the point where there is no whole part, so 5 at scale 2 is 0.05. It returns how many bytes it wrote, with no terminator, and fills a buffer of exactly that length; to a shorter one it writes nothing and returns -1.",
+      "clients": ["self", "total"], "faults": ["format-zeros", "format-point", "format-minus", "format-exact-fit", "format-kept"] },
+    { "id": "SCALE", "statement": "A scale may be any number from 0 up, not only the 19 digits a coefficient has: 0.0000000000000000000000001 reads, adds, rounds and writes as 1 at scale 25, a number with a thousand digits after its point works as well as one with two, and 0 may be set to any scale at all.",
+      "clients": ["self"], "faults": ["scale-cap", "zero-wide"] }
   ],
   "clients": [
-    {
-      "id": "self",
-      "package": "tests",
-      "profiles": [
-        "debug",
-        "optimized",
-        "heap-free"
-      ]
-    },
-    {
-      "id": "demo",
-      "package": "tests",
-      "main": "examples/Main.ob",
-      "profiles": [
-        "debug",
-        "optimized",
-        "heap-free"
-      ]
-    }
+    { "id": "self", "package": "tests", "profiles": ["debug", "optimized", "heap-free"] },
+    { "id": "total", "package": "examples/total", "profiles": ["debug", "optimized"],
+      "input": "19.99\n4.50\n0.125\n-1.10\n\n3\r\n",
+      "output": "26.515\n26.52\n" }
   ],
   "faults": [
-    {
-      "id": "round",
-      "file": "src/Decimal.ob",
-      "client": "self",
-      "old": "up := (out[0] MOD 2) = 1",
-      "new": "up := (out[0] MOD 2) = 0",
-      "caught": {
-        "at": "D.Coefficient(a) = 234"
-      }
-    },
-    {
-      "id": "scale",
-      "file": "src/Decimal.ob",
-      "client": "self",
-      "old": "v.scale := scale; sum := v",
-      "new": "v.scale := 0; sum := v",
-      "caught": {
-        "at": "ASSERT((D.Coefficient(v) = expected) & (D.Scale(v) = 1));"
-      }
-    },
-    {
-      "id": "format",
-      "file": "src/Decimal.ob",
-      "client": "self",
-      "old": "IF x.scale > 0 THEN INC(count) END",
-      "new": "IF x.scale > 0 THEN INC(count, 2) END",
-      "caught": {
-        "at": "n = 4"
-      }
-    },
-    {
-      "id": "parse",
-      "file": "src/Decimal.ob",
-      "client": "self",
-      "old": "ELSE whole := TRUE END",
-      "new": "ELSE whole := FALSE END",
-      "caught": {
-        "at": "part.count := 3; ASSERT(D.Parse(b, part, a, at) = D.Ok);"
-      }
-    }
+    { "id": "parse-whole", "file": "src/Decimal.ob", "client": "self",
+      "old": "ELSE whole := TRUE END", "new": "ELSE whole := FALSE END",
+      "caught": { "at": "ASSERT((D.Parse(buf, part, got, at) = D.Ok) & (at = -1))" } },
+    { "id": "parse-minimum", "file": "src/Decimal.ob", "client": "self",
+      "old": "IF negative THEN limit := Math.MinInt ELSE", "new": "IF negative THEN limit := -Math.MaxInt ELSE",
+      "caught": { "at": "ASSERT((D.Parse(buf, part, got, at) = D.Ok) & (at = -1))" } },
+    { "id": "parse-at", "file": "src/Decimal.ob", "client": "self",
+      "old": "ELSE status := Syntax; at := i END;", "new": "ELSE status := Syntax; at := i - 1 END;",
+      "caught": { "at": "ASSERT((D.Parse(buf, part, v, where) = status) & (where = Offset + at));" } },
+    { "id": "parse-end", "file": "src/Decimal.ob", "client": "self",
+      "old": "THEN status := Syntax; at := stop END", "new": "THEN status := Syntax; at := stop - 1 END",
+      "caught": { "at": "ASSERT((D.Parse(buf, part, v, where) = status) & (where = Offset + at));" } },
+    { "id": "overflow-at", "file": "src/Decimal.ob", "client": "self",
+      "old": "THEN status := Overflow; at := i END", "new": "THEN status := Overflow; at := -1 END",
+      "caught": { "at": "ASSERT((D.Parse(buf, part, v, where) = status) & (where = Offset + at));" } },
+    { "id": "parse-kept", "file": "src/Decimal.ob", "client": "self",
+      "old": "    limit := Bound(neg);\n", "new": "    limit := Bound(neg); value.scale := 0;\n",
+      "caught": { "at": "ASSERT(Same(v, was))" } },
+    { "id": "parse-range", "file": "src/Decimal.ob", "client": "self",
+      "old": "part.count) THEN status := InvalidRange", "new": "part.count) THEN status := Syntax",
+      "caught": { "at": "(D.Parse(buf, part, v, at) = D.InvalidRange) & (at = -1) & Same(v, old)" } },
+    { "id": "scale-count", "file": "src/Decimal.ob", "client": "self",
+      "old": "IF point THEN frac := TRUE; INC(scale) ELSE", "new": "IF point THEN frac := TRUE ELSE",
+      "caught": { "at": "ASSERT((D.Coefficient(x) = coefficient) & (D.Scale(x) = scale))" } },
+    { "id": "scale-cap", "file": "src/Decimal.ob", "client": "self",
+      "old": "IF point THEN frac := TRUE; INC(scale) ELSE", "new": "IF point THEN frac := TRUE; INC(scale); IF scale > 18 THEN status := Syntax; at := i END ELSE",
+      "caught": { "at": "ASSERT((D.Parse(buf, part, got, at) = D.Ok) & (at = -1))" } },
+    { "id": "add-scale", "file": "src/Decimal.ob", "client": "self",
+      "old": "v.coefficient := n; v.scale := scale; sum := v", "new": "v.coefficient := n; v.scale := a.scale; sum := v",
+      "caught": { "at": "ASSERT((D.Coefficient(x) = coefficient) & (D.Scale(x) = scale))" } },
+    { "id": "add-room", "file": "src/Decimal.ob", "client": "self",
+      "old": "Wide(a.coefficient, scale - a.scale, Room)", "new": "Wide(a.coefficient, scale - a.scale, Width)",
+      "caught": { "at": "ASSERT(D.Add(x, y, v) = D.Ok)" } },
+    { "id": "add-borrow", "file": "src/Decimal.ob", "client": "self",
+      "old": "THEN t := t + Base; carry := 1 ELSE", "new": "THEN t := t + Base; carry := 0 ELSE",
+      "caught": { "at": "ASSERT((D.Coefficient(x) = coefficient) & (D.Scale(x) = scale))" } },
+    { "id": "add-sign", "file": "src/Decimal.ob", "client": "self",
+      "old": "      IF cmp < 0 THEN neg := b.coefficient < 0 END;\n", "new": "",
+      "caught": { "at": "ASSERT((D.Coefficient(x) = coefficient) & (D.Scale(x) = scale))" } },
+    { "id": "add-kept", "file": "src/Decimal.ob", "client": "self",
+      "old": "    status := Overflow\n  ELSE\n    Fill(a.coefficient", "new": "    status := Overflow; sum.scale := scale\n  ELSE\n    Fill(a.coefficient",
+      "caught": { "at": "ASSERT(D.Add(x, y, v) = D.Overflow); ASSERT(Same(v, old));" } },
+    { "id": "zero-wide", "file": "src/Decimal.ob", "client": "self",
+      "old": "RETURN (n # 0) & (shift > room - Count(n))", "new": "RETURN shift > room - Count(n)",
+      "caught": { "at": "ASSERT(D.Quantize(x, scale, rule, v) = D.Ok); Is(v, coefficient, scale)" } },
+    { "id": "round-even", "file": "src/Decimal.ob", "client": "self",
+      "old": "(rest OR ODD(out[0]))", "new": "(rest OR ~ODD(out[0]))",
+      "caught": { "at": "ASSERT((D.Coefficient(x) = coefficient) & (D.Scale(x) = scale))" } },
+    { "id": "round-half", "file": "src/Decimal.ob", "client": "self",
+      "old": "IF (first > Half) OR", "new": "IF (first >= Half) OR",
+      "caught": { "at": "ASSERT((D.Coefficient(x) = coefficient) & (D.Scale(x) = scale))" } },
+    { "id": "round-rest", "file": "src/Decimal.ob", "client": "self",
+      "old": "; IF i < shift - 1 THEN rest := TRUE END", "new": "",
+      "caught": { "at": "ASSERT((D.Coefficient(x) = coefficient) & (D.Scale(x) = scale))" } },
+    { "id": "exact", "file": "src/Decimal.ob", "client": "self",
+      "old": "IF discarded & (rule = Exact) THEN status := Inexact", "new": "IF FALSE THEN status := Inexact",
+      "caught": { "at": "ASSERT(D.Quantize(x, scale, rule, v) = status);" } },
+    { "id": "toward-zero", "file": "src/Decimal.ob", "client": "self",
+      "old": "ELSIF rule = HalfEven THEN", "new": "ELSIF rule # Exact THEN",
+      "caught": { "at": "ASSERT((D.Coefficient(x) = coefficient) & (D.Scale(x) = scale))" } },
+    { "id": "scale-floor", "file": "src/Decimal.ob", "client": "self",
+      "old": "IF scale < 0 THEN status := InvalidScale", "new": "IF scale < -1 THEN status := InvalidScale",
+      "caught": { "at": "ASSERT(D.Quantize(x, scale, rule, v) = status);" } },
+    { "id": "rule-range", "file": "src/Decimal.ob", "client": "self",
+      "old": "(rule > TowardZero)", "new": "(rule > TowardZero + 1)",
+      "caught": { "at": "ASSERT(D.Quantize(x, scale, rule, v) = status);" } },
+    { "id": "round-kept", "file": "src/Decimal.ob", "client": "self",
+      "old": "IF discarded & (rule = Exact) THEN status := Inexact", "new": "IF discarded & (rule = Exact) THEN status := Inexact; result.scale := scale",
+      "caught": { "at": "ASSERT(Same(v, kept))" } },
+    { "id": "format-zeros", "file": "src/Decimal.ob", "client": "self",
+      "old": "IF digits <= x.scale THEN digits := x.scale + 1 END", "new": "IF digits < x.scale THEN digits := x.scale END",
+      "caught": { "at": "DO ASSERT(out[i] = ORD(t[i])); INC(i) END;" } },
+    { "id": "format-point", "file": "src/Decimal.ob", "client": "self",
+      "old": "DEC(p); dst[p] := Point END", "new": "DEC(p); dst[p] := Minus END",
+      "caught": { "at": "DO ASSERT(out[i] = ORD(t[i])); INC(i) END;" } },
+    { "id": "format-minus", "file": "src/Decimal.ob", "client": "self",
+      "old": "IF x.coefficient < 0 THEN dst[0] := Minus END", "new": "",
+      "caught": { "at": "DO ASSERT(out[i] = ORD(t[i])); INC(i) END;" } },
+    { "id": "format-exact-fit", "file": "src/Decimal.ob", "client": "self",
+      "old": "IF (room < digits) OR (room <= x.scale) THEN count := -1", "new": "IF (room <= digits) OR (room <= x.scale) THEN count := -1",
+      "caught": { "at": "ASSERT(Into(ta, four) = 4);" } },
+    { "id": "format-kept", "file": "src/Decimal.ob", "client": "self",
+      "old": "IF (room < digits) OR (room <= x.scale) THEN count := -1", "new": "IF (room < digits) OR (room <= x.scale) THEN count := -1; dst[0] := Zero",
+      "caught": { "at": "ASSERT((Into(ta, three) = -1) & (three[0] = Mark)" } }
   ],
-  "example": {
-    "package": "examples",
-    "main": "examples/Main.ob",
-    "profile": "heap-free"
-  }
+  "example": { "package": "examples", "main": "examples/src/Main.ob", "profile": "optimized" },
+  "borrowed": [],
+  "unnoticed": [
+    {"file": "src/Decimal.ob", "was": "c := 0; IF n > 0 THEN n := -n END;", "now": "c := 0; IF n >= 0 THEN n := -n END;", "why": "Count's n is a value parameter, so the change is local to Count. It differs only when n = 0, where -n is 0 again, so Count returns the same number for every input. Count has no VAR parameter and no other effect, so Wide and Format, its only callers, see the same thing, and so does any later call."},
+    {"file": "src/Decimal.ob", "was": "Clear(d); IF n > 0 THEN n := -n END; i := shift;", "now": "Clear(d); IF n >= 0 THEN n := -n END; i := shift;", "why": "Fill's n is a value parameter. The change differs only when n = 0, where -n is 0 again: the loop that follows does not run either way, and d, Fill's only VAR parameter, is left cleared by Clear in both. Add and Quantize, its callers, get the same digits, so the same status and the same written or untouched result."},
+    {"file": "src/Decimal.ob", "was": "n := x.coefficient; IF n > 0 THEN n := -n END;", "now": "n := x.coefficient; IF n >= 0 THEN n := -n END;", "why": "n is local to Format. The change differs only when the coefficient is 0, where -n is 0 again, so Last yields the same zero digits in the same bytes of dst. x is a value parameter and the count Format returns does not depend on n, so the caller sees the same bytes and the same count."},
+    {"file": "src/Decimal.ob", "was": "scale := a.scale; IF b.scale > scale THEN scale := b.scale END;", "now": "scale := a.scale; IF b.scale >= scale THEN scale := b.scale END;", "why": "The change differs only when b.scale = a.scale, and then it assigns scale the value it already holds. scale is local to Add, so the Wide checks, the digits, the status and what is written to sum, Add's only VAR parameter, are the same, on Ok and on Overflow, and with sum given as a or b too."},
+    {"file": "src/Decimal.ob", "was": "neg := a.coefficient < 0; carry := 0;", "now": "neg := a.coefficient <= 0; carry := 0;", "why": "This differs only when a is 0, whose digits are all zero. If b < 0, the original subtracts (cmp = -1 sets neg TRUE, out = |b|) and the change adds (neg TRUE, out = 0 + |b|). If b > 0, the original adds (neg FALSE) and the change subtracts, with cmp = -1 setting neg := b < 0, which is FALSE, and out = |b|. If b = 0, out is zero either way, and Convert of zero digits gives coefficient 0 under either sign. Either way the status is Ok and the same coefficient and scale are written to sum: the same caller-visible result, and the same state for any later call."},
+    {"file": "src/Decimal.ob", "was": "IF neg = (b.coefficient < 0) THEN", "now": "IF neg = (b.coefficient <= 0) THEN", "why": "This differs only when b is 0, whose digits are all zero. If a > 0, the original adds |a| + 0 and the change subtracts with cmp = 1, giving |a| - 0, with neg FALSE in both. If a < 0, the original subtracts with cmp = 1, giving |a| and neg TRUE, and the change adds |a| + 0 with neg TRUE. If a = 0, both give zero digits, and Convert gives coefficient 0 under either sign. So the status is Ok, and the same coefficient and scale are written to sum."},
+    {"file": "src/Decimal.ob", "was": "IF cmp >= 0 THEN t := da[i] - db[i] - carry ELSE t := db[i] - da[i] - carry END;", "now": "IF cmp > 0 THEN t := da[i] - db[i] - carry ELSE t := db[i] - da[i] - carry END;", "why": "This differs only when cmp = 0, which the comparison loop leaves only after every one of the Span digits of da and db has matched. Then da[i] - db[i] and db[i] - da[i] are both 0 at every digit, so no borrow ever arises. neg is not changed because cmp < 0 is false. out is zero either way, so the status is Ok, and the same zero coefficient and scale are written to sum."},
+    {"file": "src/Decimal.ob", "was": "ELSIF scale >= x.scale THEN", "now": "ELSIF scale > x.scale THEN", "why": "This differs only when scale = x.scale, which then takes the dropping branch with a shift of 0 instead of the growing branch. The growing branch would never say Overflow, because Wide(n, 0, Width) is false for any coefficient of at most 19 digits. The dropping branch copies every digit, drops none, so it never says Inexact, and Digit(d, -1) is 0, so HalfEven never increments. Both reach Convert with the digits of x and its sign, so the status is Ok and the same value is written to result, including when result is x."},
+    {"file": "src/Decimal.ob", "was": "IF ~Convert(out, x.coefficient < 0, n) THEN status := Overflow", "now": "IF ~Convert(out, x.coefficient <= 0, n) THEN status := Overflow", "why": "This differs only when x is 0. Then out holds zero digits on either branch: Fill of 0 when growing; when dropping, zero digits, nothing discarded, and a first digit of 0, so no increment. Convert of zero digits succeeds with n = 0 under either sign, since Push of 0 never passes either bound and 0 is its own negation. So the status is Ok and 0 at the scale asked for is written to result."}
+  ],
+  "performance": [
+    { "id": "till", "statement": "Takes at least 1.5 million amounts a second on one core, each read from text, added to a running total, rounded to the cent and written out, in under 400 KB that does not grow with the work.",
+      "package": "benchmarks", "unit": "thousand amounts", "small": 2000, "large": 8000, "at_least": 1500, "memory_kb": 400 }
+  ],
+  "jobs": [
+    { "id": "sum", "ask": "Standard input holds one amount to a line, such as 12.50 or -0.05. Print their exact sum, with as many digits after the point as the amount that has the most.", "input": "0.1\n0.2\n-0.05\n10\n", "expect": "10.25" },
+    { "id": "cents", "ask": "Standard input holds one amount to a line. Print each rounded to the cent, one to a line, with an exact half going to the even cent, and always two digits after the point.", "input": "2.345\n2.355\n-2.345\n1.005\n0.5\n7\n", "expect": "2.34\n2.36\n-2.34\n1.00\n0.50\n7.00" },
+    { "id": "check", "ask": "Standard input holds one candidate amount to a line. For each, print `ok` if the library reads it as a decimal number, or `bad N`, where N is the zero-based position within its line of the byte the library says is wrong.", "input": "12.50\n1..2\n-.5\n1e3\n12.\n007\n99999999999999999999\n", "expect": "ok\nbad 2\nbad 1\nbad 1\nbad 3\nok\nbad 18" }
+  ]
 }
